@@ -4,3 +4,5 @@ python-dotenv==1.2.4
 google-genai==2.34.0
 httpx==0.28.1
 redis==6.4.0
+sqlmodel==0.0.50
+SQLAlchemy==2.1.9
