@@ -24,6 +24,18 @@ Flask로 개발할 때 비동기 뷰를 쓰기 위해 의존성을 추가하고,
 
 예보는 기본 1시간 동안 최신으로 보고 최대 3시간 보관합니다. 제공사에 일시 장애가 생기면 같은 한국 날짜의 마지막 정상 예보와 실제 조회 시각을 화면에 표시합니다. 계정과 옷차림 추천 결과는 SQLite에 저장합니다.
 
+### SQLModel을 선택한 이유
+
+학습용 사용자 등록·조회에는 SQLModel을 사용합니다. FastAPI에서 익숙한 Python 타입 힌트로 테이블을 매핑하고, 그 모델을 조회와 저장에 함께 사용할 수 있습니다. 내부의 SQLAlchemy 세션으로 여러 저장 작업을 한 트랜잭션에서 관리합니다. [SQLModel 공식 문서](https://sqlmodel.tiangolo.com/) · [조회 예시](https://sqlmodel.tiangolo.com/tutorial/select/)
+
+| 작업 | 기존 `sqlite3` 직접 SQL | SQLModel |
+| --- | --- | --- |
+| 이메일 조회 | SQL 문자열에 `WHERE email = ?`를 쓰고 인자 튜플을 전달 | `select(UserRecord).where(UserRecord.email == email)`로 조건을 작성하고 세션이 값을 바인딩 |
+| 조회 결과 | `sqlite3.Row`에서 열 이름으로 값을 꺼냄 | `UserRecord.email`처럼 타입이 지정된 속성을 사용해 자동완성과 정적 검사에 활용 |
+| 저장과 트랜잭션 | `INSERT`와 인자 순서를 작성하고 연결을 커밋 | `session.add()`로 모델을 저장하고 기존 Unit of Work에서 세션을 커밋하거나 롤백 |
+
+이번 적용 범위는 `POST /api/v1/users`와 `GET /api/v1/users/{user_id}`입니다. 기존 SQLite 파일과 `users` 테이블을 공유하며, 문자열 UUID와 이메일 고유 제약을 유지합니다. 인증·세션과 날씨·추천 저장에는 기존 `sqlite3` 구현을 사용합니다. ORM 적용 범위에도 SQLite의 잠금 동작과 기존 스키마 초기화 절차가 적용됩니다.
+
 ## 실행
 
 Windows에 Python 3.11 이상과 Node.js 20.19 이상(20.x) 또는 22.12 이상이 설치되어 있어야 합니다. 새로 체크아웃한 경우에도 프로젝트 폴더의 PowerShell에서 아래 명령 하나로 실행합니다.
@@ -242,10 +254,10 @@ DB 연결에는 Python 표준 라이브러리의 `sqlite3`를 사용합니다. `
 | `backend/app/users/domain/entities.py` | 사용자 객체, 이름·이메일 규칙 |
 | `backend/app/users/domain/repositories.py` | 사용자 저장·조회 인터페이스 |
 | `backend/app/users/domain/exceptions.py` | 잘못된 사용자 정보·이메일 중복 예외 |
-| `backend/app/users/infrastructure/models.py` | 사용자 테이블 SQL과 DB 행 매핑 |
-| `backend/app/users/infrastructure/repositories.py` | 파라미터 바인딩을 사용하는 실제 SQL 처리 |
+| `backend/app/users/infrastructure/models.py` | 기존 사용자 스키마와 SQLModel의 `UserRecord` 매핑 |
+| `backend/app/users/infrastructure/repositories.py` | 학습용 사용자 ORM 저장소와 인증용 SQLite 저장소 |
 | `backend/app/users/infrastructure/security.py` | scrypt 비밀번호 해시 생성과 비교 |
-| `backend/app/users/infrastructure/unit_of_work.py` | 커밋, 롤백, 연결 종료 구현 |
+| `backend/app/users/infrastructure/unit_of_work.py` | SQLModel 세션의 커밋, 롤백, 연결 종료 |
 | `backend/app/users/bootstrap.py` | 실제 DB 구현체를 Service에 주입 |
 | `backend/tests/test_users.py` | 임시 SQLite DB를 사용하는 저장·중복·롤백 검증 |
 | `backend/tests/test_startup.py` | 새 가상환경 생성, 재사용, 활성화 스크립트 복구, 설치 실패 시 중단 검증 |
@@ -257,10 +269,10 @@ DDD 실습용 사용자 등록 요청은 다음 순서로 처리합니다.
 1. Router는 요청 스키마를 입력 DTO로 변환하고 Service를 호출합니다.
 2. Service는 Domain 객체를 만들어 업무 규칙을 검증합니다.
 3. Service는 Unit of Work를 열고 Repository 인터페이스로 조회·저장합니다.
-4. SQLite Repository가 실제 SQL을 실행합니다.
+4. SQLModel Repository가 모델로 기존 SQLite 테이블을 조회하거나 저장합니다.
 5. Service가 커밋한 뒤 결과 DTO를 반환하고 Router가 응답 스키마로 변환합니다.
 
-사용자 Domain은 업무 규칙을 정의합니다. Application은 Repository와 트랜잭션의 계약에 의존하고, SQLite 구현은 `bootstrap.py`에서 연결합니다. Unit of Work가 커밋과 롤백을 관리하고 연결을 닫습니다.
+사용자 Domain은 업무 규칙을 정의합니다. Application은 Repository와 트랜잭션의 계약에 의존하고, SQLModel 구현은 `bootstrap.py`에서 연결합니다. Unit of Work가 세션의 커밋과 롤백을 관리하고 연결을 닫습니다.
 
 ## API 예시
 

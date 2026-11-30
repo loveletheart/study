@@ -1,11 +1,15 @@
-"""사용자 저장소의 SQLite 구현. 커밋은 하지 않는다."""
+"""사용자 등록·조회용 ORM 저장소와 인증용 SQLite 저장소."""
 
 # 표준 라이브러리
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from uuid import UUID
+
 from pydantic import TypeAdapter
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, select
+
 from app.common.database import connect_database
 from app.users.application.dto import RecommendationProfile
 from app.users.application.exceptions import AuthenticationRateLimitError, SessionExpiredError
@@ -13,7 +17,39 @@ from app.users.application.exceptions import AuthenticationRateLimitError, Sessi
 # 프로젝트 모듈
 from app.users.domain.entities import User
 from app.users.domain.exceptions import DuplicateEmailError
-from app.users.infrastructure.models import user_from_row
+from app.users.infrastructure.models import UserRecord, user_from_row
+
+
+def _is_duplicate_email(error: BaseException) -> bool:
+    return (
+        isinstance(error, sqlite3.IntegrityError)
+        and error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+        and "users.email" in str(error)
+    )
+
+
+class SQLModelUserRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def find_by_id(self, user_id: UUID) -> User | None:
+        record = self._session.get(UserRecord, str(user_id))
+        return record.to_user() if record is not None else None
+
+    def find_by_email(self, email: str) -> User | None:
+        statement = select(UserRecord).where(UserRecord.email == email)
+        record = self._session.exec(statement).one_or_none()
+        return record.to_user() if record is not None else None
+
+    def add(self, user: User) -> None:
+        self._session.add(UserRecord(id=str(user.id), name=user.name, email=user.email))
+        try:
+            # 제약 위반은 저장소에서 번역하고 커밋은 Unit of Work에 맡긴다.
+            self._session.flush()
+        except IntegrityError as exc:
+            if _is_duplicate_email(exc.orig):
+                raise DuplicateEmailError() from exc
+            raise
 
 
 class SQLiteUserRepository:
@@ -44,10 +80,7 @@ class SQLiteUserRepository:
             )
         except sqlite3.IntegrityError as exc:
             # 동시 요청에서도 DB의 UNIQUE 제약으로 중복을 방지한다.
-            if (
-                exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
-                and "users.email" in str(exc)
-            ):
+            if _is_duplicate_email(exc):
                 raise DuplicateEmailError() from exc
             raise
 

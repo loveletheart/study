@@ -1,24 +1,35 @@
-"""트랜잭션을 커밋하고, 커밋되지 않은 작업은 롤백한 뒤 연결을 닫는다."""
+"""SQLModel 세션의 커밋과 롤백, 연결 종료를 관리한다."""
 
-# 표준 라이브러리
+from functools import lru_cache
 from pathlib import Path
 from types import TracebackType
 
-# 프로젝트 모듈
+from sqlalchemy.engine import Engine, URL
+from sqlalchemy.pool import NullPool
+from sqlmodel import Session, create_engine
+
 from app.common.database import connect_database
 from app.users.application.unit_of_work import UserUnitOfWork
-from app.users.infrastructure.repositories import SQLiteUserRepository
+from app.users.infrastructure.repositories import SQLModelUserRepository
 
 
-class SQLiteUserUnitOfWork(UserUnitOfWork):
+@lru_cache
+def _user_engine(database_path: Path) -> Engine:
+    """기존 SQLite 연결 설정을 사용하고 유휴 파일 연결은 보관하지 않는다."""
+    return create_engine(
+        URL.create("sqlite+pysqlite", database=str(database_path)),
+        creator=lambda: connect_database(database_path),
+        poolclass=NullPool,
+    )
+
+
+class SQLModelUserUnitOfWork(UserUnitOfWork):
     def __init__(self, database_path: Path) -> None:
-        """DB 경로 보관"""
-        self._database_path = database_path
+        self._engine = _user_engine(database_path)
 
-    def __enter__(self) -> "SQLiteUserUnitOfWork":
-        """DB 연결과 저장소 준비"""
-        self._connection = connect_database(self._database_path)
-        self.users = SQLiteUserRepository(self._connection)
+    def __enter__(self) -> "SQLModelUserUnitOfWork":
+        self._session = Session(self._engine)
+        self.users = SQLModelUserRepository(self._session)
         return self
 
     def __exit__(
@@ -27,12 +38,10 @@ class SQLiteUserUnitOfWork(UserUnitOfWork):
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        """미커밋 변경 롤백 후 연결 종료"""
         try:
-            self._connection.rollback()
+            self._session.rollback()
         finally:
-            self._connection.close()
+            self._session.close()
 
     def commit(self) -> None:
-        """변경 사항 커밋"""
-        self._connection.commit()
+        self._session.commit()

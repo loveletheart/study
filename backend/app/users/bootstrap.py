@@ -3,7 +3,7 @@
 # 프로젝트 모듈
 from app.common.config import get_settings
 from app.users.application.services import UserService
-from app.users.infrastructure.unit_of_work import SQLiteUserUnitOfWork
+from app.users.infrastructure.unit_of_work import SQLModelUserUnitOfWork
 from app.users.application.services import AuthService
 from app.users.infrastructure.repositories import SQLiteAuthRepository
 from app.users.infrastructure.security import ScryptPasswordSecurity
@@ -12,7 +12,7 @@ from app.weather.infrastructure.location_catalog import SQLiteLocationCatalog
 
 def get_user_service() -> UserService:
     """저장소와 사용자 서비스 연결"""
-    unit_of_work = SQLiteUserUnitOfWork(get_settings().database_path)
+    unit_of_work = SQLModelUserUnitOfWork(get_settings().database_path)
     return UserService(unit_of_work)
 
 

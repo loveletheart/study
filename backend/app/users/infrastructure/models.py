@@ -1,12 +1,28 @@
-"""사용자 테이블 정의와 DB 행을 도메인 객체로 변환하는 매핑."""
+"""사용자 테이블 SQL, ORM 매핑, 인증 스키마 초기화."""
 
 
 # 표준 라이브러리
 import sqlite3
 from uuid import UUID
 
+from sqlalchemy import Text
+from sqlmodel import Field, SQLModel
+
 # 프로젝트 모듈
 from app.users.domain.entities import User
+
+
+class UserRecord(SQLModel, table=True):
+    """기존 users 테이블의 문자열 UUID와 텍스트 열을 매핑한다."""
+
+    __tablename__ = "users"
+
+    id: str = Field(sa_type=Text, primary_key=True)
+    name: str = Field(sa_type=Text)
+    email: str = Field(sa_type=Text)
+
+    def to_user(self) -> User:
+        return User(id=UUID(self.id), name=self.name, email=self.email)
 
 
 # 테이블 생성 SQL

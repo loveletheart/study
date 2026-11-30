@@ -14,11 +14,11 @@ from fastapi.testclient import TestClient
 from app.common.config import Settings, get_settings
 from app.common.database import initialize_database, connect_database
 from app.users.application.services import AuthService, UserService
-from app.users.application.dto import CreateUserCommand
+from app.users.domain.entities import User
 from app.users.bootstrap import get_auth_service, get_user_service
-from app.users.infrastructure.repositories import SQLiteAuthRepository
+from app.users.infrastructure.repositories import SQLiteAuthRepository, SQLiteUserRepository
 from app.users.infrastructure.security import ScryptPasswordSecurity
-from app.users.infrastructure.unit_of_work import SQLiteUserUnitOfWork
+from app.users.infrastructure.unit_of_work import SQLModelUserUnitOfWork
 from app.weather.domain.models import Location
 from app.weather.infrastructure.location_catalog import SQLiteLocationCatalog
 from app.outfits.domain.models import OutfitPreferences, ClothingPreference, AvoidItem
@@ -47,7 +47,7 @@ class AuthenticationTests(unittest.TestCase):
         previous = app.dependency_overrides.copy()
         self.addCleanup(lambda: (app.dependency_overrides.clear(), app.dependency_overrides.update(previous)))
         app.dependency_overrides[get_auth_service] = lambda: self.service
-        app.dependency_overrides[get_user_service] = lambda: UserService(SQLiteUserUnitOfWork(self.path))
+        app.dependency_overrides[get_user_service] = lambda: UserService(SQLModelUserUnitOfWork(self.path))
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
@@ -273,7 +273,8 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/v1/users/auth/login", json={"email": "user@example.com", "password": PASSWORD}, headers=HEADERS).status_code, 200)
 
     def test_existing_users_survive_migration_and_cannot_be_claimed(self):
-        UserService(SQLiteUserUnitOfWork(self.path)).create_user(CreateUserCommand("이전 사용자", "legacy@example.com"))
+        with closing(connect_database(self.path)) as connection, connection:
+            SQLiteUserRepository(connection).add(User(name="이전 사용자", email="legacy@example.com"))
         initialize_database(self.path)
         response = self.client.post("/api/v1/users/auth/login", json={"email": "legacy@example.com", "password": PASSWORD}, headers=HEADERS)
         self.assertEqual(response.status_code, 401)
