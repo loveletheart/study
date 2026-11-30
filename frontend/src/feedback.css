@@ -20,6 +20,25 @@
 .feedback-actions h2 {
   flex: 1;
 }
+.feedback-filters {
+  align-items: flex-end;
+}
+.feedback-status {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 120px;
+}
+.feedback-filters select,
+.feedback-filters button {
+  min-block-size: 48px;
+  padding-block: 10px;
+}
+@media (max-width: 520px) {
+  .feedback-filters > * {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+  }
+}
 .feedback-form {
   border: 0;
   padding: 0;
