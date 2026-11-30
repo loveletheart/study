@@ -185,8 +185,7 @@ try {
     }
     else {
         Set-Location -LiteralPath $backendDirectory
-        Write-Host "[server] http://127.0.0.1:$Port/docs"
-        & $venvPython -m uvicorn main:app --host 127.0.0.1 --port $Port --reload
+        & $venvPython -m dev_server $Port
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 }

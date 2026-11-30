@@ -71,7 +71,11 @@ Invoke-RestMethod "http://127.0.0.1:8000/api/v1/weather/weekly?latitude=37.5665&
 
 원본 자료의 갱신은 다운로드 스크립트로 명시적으로 수행합니다. 서버는 같은 버전의 DB 색인을 재사용하고 자료 버전이 바뀌면 검색 색인만 교체합니다. 기존 사용자 프로필·위치 저장·추천 결과는 삭제하지 않습니다. GeoNames 행정코드는 검색 계층 구분에만 쓰며 공식 VWorld 시군구 코드로 간주하지 않습니다.
 
-Redis를 실행한 뒤 프로젝트 루트의 `.env`에 설정합니다.
+프로젝트 루트의 `.env`에 다음처럼 설정합니다.
+
+Windows에서 `run.cmd`로 실행하면 인증을 사용하지 않는 로컬 Redis 주소의 포트가 비어 있을 때 Redis를 함께 시작합니다. 기본 설치 경로의 Memurai와 PATH에 있는 `redis-server` 또는 `memurai`를 사용할 수 있습니다. Memurai는 서비스 등록 없이 설치할 수 있습니다. [Memurai 설치 안내](https://docs.memurai.com/en/installation.html)
+
+`Ctrl+C`로 종료하면 시작한 Redis의 캐시 스냅샷을 `.venv/redis-cache/<포트>`에 저장한 뒤 Redis도 종료합니다. 이미 포트를 사용 중인 서버와 별도 호스트의 Redis는 기존 수명을 유지합니다.
 
 ```dotenv
 STUDY_WEATHER_REDIS_URL=redis://127.0.0.1:6379/0

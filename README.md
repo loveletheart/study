@@ -44,13 +44,15 @@ Windows에 Python 3.11 이상과 Node.js 20.19 이상(20.x) 또는 22.12 이상�
 .\run.cmd
 ```
 
-실행 순서는 다음과 같습니다. 어느 단계든 실패하면 서버를 시작하지 않습니다.
+실행 순서는 다음과 같습니다. 환경 준비에 실패하면 서버를 시작하지 않습니다.
 
 1. `.venv`가 없으면 생성합니다. 활성화 스크립트가 누락된 가상환경도 복구합니다.
 2. `.venv`를 활성화하고 프로젝트 가상환경의 Python인지 확인합니다.
 3. `.venv`의 pip로 `backend/requirements.txt` 의존성을 확인·설치합니다.
 4. 프런트엔드 의존성이 없거나 패키지 설정이 바뀌면 `npm ci`로 설치합니다. 화면 빌드가 없거나 입력 파일이 바뀌면 `npm run build`로 갱신합니다.
-5. `.venv`의 Python으로 Uvicorn 서버를 실행합니다.
+5. 로컬 날씨 Redis가 설정돼 있고 실행 파일을 찾으면 Redis를 먼저 시작한 뒤 Uvicorn을 실행합니다. `Ctrl+C`로 종료하면 이 실행이 시작한 Redis도 함께 종료합니다.
+
+Windows에서 로컬 Redis를 함께 시작하려면 Memurai Developer를 Windows 서비스 등록 없이 설치하거나 `redis-server`를 PATH에 추가합니다. 실행 파일이 없거나 Redis가 시작되지 않으면 메모리 캐시를 사용합니다. [날씨 캐시 실행 설정](backend/app/weather/README.md#캐시와-오류)
 
 이미 생성된 가상환경은 재사용합니다. 최초 의존성 설치에는 패키지 다운로드를 위한 인터넷 연결이 필요합니다. `run.cmd`는 실행하는 PowerShell 프로세스에만 스크립트 실행 정책을 지정합니다.
 

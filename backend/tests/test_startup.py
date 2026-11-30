@@ -91,5 +91,70 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(Path(command[-1]), main_path.parent.parent / "run.ps1")
 
 
+    def test_dev_server_leaves_an_existing_redis_listener_alone(self) -> None:
+        from app.common.config import Settings
+        from dev_server import local_weather_redis
+
+        settings = Settings("Test", Path("unused.db"), weather_redis_url="redis://127.0.0.1:6379/0")
+        with (
+            patch("dev_server.get_settings", return_value=settings),
+            patch("dev_server.is_listening", return_value=True),
+            patch("dev_server.subprocess.Popen") as start,
+        ):
+            with local_weather_redis():
+                pass
+        start.assert_not_called()
+
+    def test_dev_server_skips_redis_urls_with_authentication(self) -> None:
+        from app.common.config import Settings
+        from dev_server import local_weather_redis
+
+        for url in (
+            "redis://default:sample@127.0.0.1:6381/0",
+            "redis://127.0.0.1:6381/0?password=sample",
+            "redis://127.0.0.1:6381/0?%75sername=default",
+        ):
+            with self.subTest(url=url):
+                settings = Settings("Test", Path("unused.db"), weather_redis_url=url)
+                with (
+                    patch("dev_server.get_settings", return_value=settings),
+                    patch("dev_server.is_listening") as probe,
+                    patch("dev_server.subprocess.Popen") as start,
+                ):
+                    with local_weather_redis():
+                        pass
+                probe.assert_not_called()
+                start.assert_not_called()
+
+    def test_dev_server_releases_an_owned_redis_if_fastapi_fails(self) -> None:
+        from app.common.config import Settings
+        from dev_server import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Settings("Test", Path(directory) / "unused.db",
+                                weather_redis_url="redis://127.0.0.1:6381/0")
+            with (
+                patch("dev_server.get_settings", return_value=settings),
+                patch("dev_server.sys.prefix", directory),
+                patch("dev_server.is_listening", return_value=False),
+                patch("dev_server.find_redis_executable", return_value="redis-server.exe"),
+                patch("dev_server.subprocess.Popen") as start,
+                patch("dev_server.Redis") as redis,
+                patch("dev_server.uvicorn.run", side_effect=RuntimeError("FastAPI startup failed")),
+            ):
+                process = start.return_value
+                process.poll.return_value = None
+                client = redis.return_value.__enter__.return_value
+                client.info.return_value = {"process_id": process.pid}
+                shutdown_client = client.client.return_value.__enter__.return_value
+                shutdown_client.info.return_value = {"process_id": process.pid}
+
+                with self.assertRaisesRegex(RuntimeError, "FastAPI startup failed"):
+                    main(8001)
+
+                shutdown_client.shutdown.assert_called_once_with(save=True)
+                process.wait.assert_called_once_with(timeout=5)
+                process.terminate.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
