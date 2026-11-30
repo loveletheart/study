@@ -105,6 +105,27 @@ class StartupTests(unittest.TestCase):
                 pass
         start.assert_not_called()
 
+    def test_dev_server_skips_redis_urls_with_authentication(self) -> None:
+        from app.common.config import Settings
+        from dev_server import local_weather_redis
+
+        for url in (
+            "redis://default:sample@127.0.0.1:6381/0",
+            "redis://127.0.0.1:6381/0?password=sample",
+            "redis://127.0.0.1:6381/0?%75sername=default",
+        ):
+            with self.subTest(url=url):
+                settings = Settings("Test", Path("unused.db"), weather_redis_url=url)
+                with (
+                    patch("dev_server.get_settings", return_value=settings),
+                    patch("dev_server.is_listening") as probe,
+                    patch("dev_server.subprocess.Popen") as start,
+                ):
+                    with local_weather_redis():
+                        pass
+                probe.assert_not_called()
+                start.assert_not_called()
+
     def test_dev_server_releases_an_owned_redis_if_fastapi_fails(self) -> None:
         from app.common.config import Settings
         from dev_server import main

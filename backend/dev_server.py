@@ -8,11 +8,11 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import uvicorn
 from redis import Redis
 from redis.backoff import NoBackoff
+from redis.connection import parse_url
 from redis.exceptions import RedisError
 from redis.retry import Retry
 
@@ -72,20 +72,29 @@ def stop_redis(client: Redis, process: subprocess.Popen) -> None:
 @contextmanager
 def local_weather_redis():
     settings = get_settings()
-    endpoint = urlsplit(settings.weather_redis_url)
+    url = settings.weather_redis_url
+    if not settings.weather_cache_ttl_seconds or not url.startswith("redis://"):
+        yield
+        return
+
+    try:
+        connection_options = parse_url(url)
+        port = int(connection_options.get("port", 6379))
+    except ValueError:
+        yield
+        return
+
+    hostname = connection_options.get("host")
     if (
-        not settings.weather_cache_ttl_seconds
-        or endpoint.scheme != "redis"
-        or endpoint.hostname not in ("127.0.0.1", "localhost", "::1")
-        or endpoint.username is not None
-        or endpoint.password is not None
+        hostname not in ("127.0.0.1", "localhost", "::1")
+        or not 1 <= port <= 65535
+        or any(connection_options.get(key) for key in ("username", "password", "credential_provider"))
     ):
         yield
         return
 
-    host = "::1" if endpoint.hostname == "::1" else "127.0.0.1"
-    port = endpoint.port or 6379
-    if is_listening(endpoint.hostname, port):
+    host = "::1" if hostname == "::1" else "127.0.0.1"
+    if is_listening(hostname, port):
         print(f"[redis] Port {port} is already in use. Leaving it running.", flush=True)
         yield
         return
