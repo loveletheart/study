@@ -1,11 +1,18 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ApiError, errorMessage, getOutfit, getWeather, searchLocations } from '../api'
 import type { Account, Location, OutfitResult, Period, Preferences, WeatherResult } from '../types'
-import { defaultPreferences, avoidOptions } from '../utils'
+import { defaultPreferences, avoidOptions, kstDate } from '../utils'
 
 const defaults = defaultPreferences()
 const storageKey = 'ondo.settings.v1'
 const defaultRegionQuery = '서울특별시 중구'
+const recentWeatherMs = 60_000
+
+interface RecentWeather {
+  coordinates: string
+  expiresAt: number
+  result: WeatherResult
+}
 
 function restore(): { location: Location | null; preferences: Preferences } {
   try {
@@ -71,8 +78,10 @@ export function useWardrobe() {
   const outfitError = ref('')
   const outfitErrorCode = ref('')
   const storageNotice = ref('')
+  const recentWeather = new Map<Period, RecentWeather>()
   let weatherRequest: AbortController | null = null
   let outfitRequest: AbortController | null = null
+  let accountResolved = false
   let signedIn = false
 
   function save() {
@@ -89,25 +98,54 @@ export function useWardrobe() {
     }
   }
 
-  async function loadWeather() {
+  async function updateWeather(reuseRecent: boolean) {
     weatherRequest?.abort()
+    weatherRequest = null
+    weatherLoading.value = false
+    weatherError.value = ''
+    if (reuseRecent) weather.value = null
+
     const selected = location.value
     if (!selected) return
+    const mode = period.value
+    const coordinates = `${selected.latitude},${selected.longitude}`
+    const cached = recentWeather.get(mode)
+    if (
+      reuseRecent &&
+      cached?.coordinates === coordinates &&
+      cached.expiresAt > Date.now() &&
+      (cached.result.today?.date ?? cached.result.daily?.[0]?.date) === kstDate()
+    ) {
+      weather.value = cached.result
+      return
+    }
+    if (cached?.coordinates === coordinates) recentWeather.delete(mode)
+
     const controller = new AbortController()
     weatherRequest = controller
     weatherLoading.value = true
-    weatherError.value = ''
     try {
-      const result = await getWeather(selected, period.value, controller.signal)
-      if (weatherRequest === controller) weather.value = result
+      const result = await getWeather(selected, mode, controller.signal)
+      if (weatherRequest !== controller) return
+      weather.value = result
+      if (!result.is_stale) {
+        recentWeather.set(mode, { coordinates, expiresAt: Date.now() + recentWeatherMs, result })
+      }
     } catch (error) {
       if (!controller.signal.aborted) weatherError.value = errorMessage(error)
     } finally {
-      if (weatherRequest === controller) weatherLoading.value = false
+      if (weatherRequest === controller) {
+        weatherRequest = null
+        weatherLoading.value = false
+      }
     }
   }
 
+  const loadSelectedWeather = () => updateWeather(true)
+  const loadWeather = () => updateWeather(false)
+
   async function loadOutfit() {
+    if (!accountResolved) return
     outfitRequest?.abort()
     const selected = location.value
     if (!selected) return
@@ -129,24 +167,20 @@ export function useWardrobe() {
     }
   }
 
-  function reload() {
-    weatherRequest?.abort()
+  function reloadOutfit() {
     outfitRequest?.abort()
-    weatherRequest = null
     outfitRequest = null
-    weather.value = null
     outfit.value = null
-    weatherError.value = ''
     outfitError.value = ''
-    weatherLoading.value = false
+    outfitErrorCode.value = ''
     outfitLoading.value = false
-    void loadWeather()
     void loadOutfit()
   }
+
   function selectLocation(value: Location) {
     selectedLocation.value = value
     save()
-    reload()
+    reloadOutfit()
   }
   async function loadDefaultLocation(signal: AbortSignal) {
     if (location.value) return
@@ -159,7 +193,7 @@ export function useWardrobe() {
       )
       if (district) {
         defaultLocation.value = district
-        reload()
+        reloadOutfit()
       }
     } catch {
       // 기본 지역 조회에 실패하면 첫 화면에서 사용자가 직접 지역을 검색할 수 있다.
@@ -168,7 +202,7 @@ export function useWardrobe() {
   function selectPeriod(value: Period) {
     if (period.value !== value) {
       period.value = value
-      reload()
+      reloadOutfit()
     }
   }
   function applyPreferences(value: Preferences) {
@@ -191,6 +225,7 @@ export function useWardrobe() {
     outfitRequest?.abort()
   })
   function adoptAccount(account: Account | null) {
+    accountResolved = true
     signedIn = !!account
     const next = account
       ? { location: account.profile.location, preferences: account.profile.preferences }
@@ -202,7 +237,7 @@ export function useWardrobe() {
       avoid_items: [...(next.preferences.avoid_items || [])],
     }
     storageNotice.value = ''
-    reload()
+    reloadOutfit()
   }
   return {
     location,
@@ -222,6 +257,7 @@ export function useWardrobe() {
     loadDefaultLocation,
     selectPeriod,
     applyPreferences,
+    loadSelectedWeather,
     loadWeather,
     loadOutfit,
     adoptAccount,

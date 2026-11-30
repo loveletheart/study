@@ -1,5 +1,6 @@
 # 표준 라이브러리
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 # 프로젝트 모듈
 from app.common.config import get_settings
@@ -42,9 +43,11 @@ def get_forecast_cache() -> ForecastCache | None:
 
     from app.weather.infrastructure.redis_cache import RedisForecastCache
 
+    redis_host = urlsplit(settings.weather_redis_url).hostname
+    connect_timeout = 0.25 if redis_host in ("localhost", "127.0.0.1", "::1") else 1
     client = Redis.from_url(
         settings.weather_redis_url,
-        socket_connect_timeout=1,
+        socket_connect_timeout=connect_timeout,
         socket_timeout=1,
         retry=Retry(NoBackoff(), 0),
     )

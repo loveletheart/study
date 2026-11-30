@@ -88,6 +88,35 @@ async function mockAccount(page, { signedIn = false, profileReady = false, isAdm
   return state
 }
 
+test('저장된 로그인 세션은 프로필 지역으로만 날씨를 요청한다', async ({ page }) => {
+  await seed(page, busan)
+  await page.addInitScript(() => localStorage.setItem('ondo.signed-in.v1', '1'))
+  const state = await mockAccount(page, { signedIn: true, profileReady: true })
+  let finishSession
+  const pendingSession = new Promise((resolve) => {
+    finishSession = resolve
+  })
+  await page.route('**/users/me', async (route) => {
+    await pendingSession
+    return route.fulfill({ json: success(state.current) })
+  })
+  const latitudes = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith('/weather/today')) latitudes.push(url.searchParams.get('latitude'))
+  })
+
+  try {
+    await page.goto('./')
+    await expect(page.getByRole('button', { name: '부산', exact: true })).toBeVisible()
+    expect(latitudes).toEqual([])
+  } finally {
+    finishSession()
+  }
+  await expect(page.locator('.current-temperature')).toHaveText('17°')
+  expect(latitudes).toEqual([String(location.latitude)])
+})
+
 test('관리자 운영 현황을 표시하고 새로고침 시 서버 권한을 다시 확인한다', async ({ page }) => {
   await mockAccount(page, { signedIn: true, profileReady: true, isAdmin: true })
   let status = 200

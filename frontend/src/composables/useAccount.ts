@@ -98,8 +98,10 @@ export function useAccount() {
       return null
     })
   onBeforeUnmount(() => controller.abort())
+  const hasSavedSession = hadSession()
   void restore()
   return {
+    hasSavedSession,
     account,
     ready,
     busy,

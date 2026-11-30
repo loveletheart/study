@@ -4,11 +4,14 @@ import logging
 from collections.abc import Callable
 from datetime import date, datetime
 from math import ceil
+from time import monotonic
 from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 from redis import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.weather.application.dto import ForecastResult
 from app.weather.application.exceptions import (
@@ -22,6 +25,7 @@ from app.weather.infrastructure.forecast_cache import ForecastCacheBase, MemoryF
 
 logger = logging.getLogger(__name__)
 FORECAST_ADAPTER = TypeAdapter(WeatherForecast)
+REDIS_RETRY_SECONDS = 30
 CACHEABLE_ERRORS = (*TRANSIENT_ERRORS, WeatherProviderDataError)
 PROVIDER_ERRORS = {
     error.__name__: error for error in CACHEABLE_ERRORS
@@ -46,10 +50,16 @@ class RedisForecastCache(ForecastCacheBase):
         )
         self._lock_seconds = max(30.0, 3 * weather_timeout_seconds)
         self._wait_seconds = weather_timeout_seconds + 1
+        self._redis_retry_at = 0.0
 
     def _resolve(
         self, forecast_date: date, coordinates: Coordinates, load: Callable[[], WeatherForecast],
     ) -> ForecastResult:
+        with self._guard:
+            redis_unavailable = monotonic() < self._redis_retry_at
+        if redis_unavailable:
+            return self._memory.get_or_load(coordinates, load)
+
         latitude = float(coordinates.latitude or 0)
         longitude = float(coordinates.longitude or 0)
         key = f"study:weather:forecast:v1:{{open-meteo:{forecast_date}:{latitude}:{longitude}}}"
@@ -75,6 +85,9 @@ class RedisForecastCache(ForecastCacheBase):
                 if not acquired:
                     return self._stale_or_raise(cached, WeatherProviderTimeoutError())
             except RedisError as exc:
+                if isinstance(exc, (RedisConnectionError, RedisTimeoutError)):
+                    with self._guard:
+                        self._redis_retry_at = monotonic() + REDIS_RETRY_SECONDS
                 logger.warning("Redis 예보 캐시 조회 실패, 메모리 캐시 사용: cause=%s", type(exc).__name__)
                 return self._memory.get_or_load(coordinates, load)
 
