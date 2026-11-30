@@ -1,5 +1,14 @@
 import { test, expect } from '@playwright/test'
-import { mockApi, success, failure, preferences, location, busan, seed } from './fixtures.js'
+import {
+  mockApi,
+  success,
+  failure,
+  preferences,
+  location,
+  busan,
+  seed,
+  weather,
+} from './fixtures.js'
 
 const password = 'test-password-123'
 const user = {
@@ -115,6 +124,34 @@ test('저장된 로그인 세션은 프로필 지역으로만 날씨를 요청�
   }
   await expect(page.locator('.current-temperature')).toHaveText('17°')
   expect(latitudes).toEqual([String(location.latitude)])
+})
+
+test('프로필에서 돌아올 때 조회 중인 같은 날씨 요청을 다시 보내지 않는다', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('ondo.signed-in.v1', '1'))
+  await mockAccount(page, { signedIn: true, profileReady: true })
+  let releaseWeather
+  const pendingWeather = new Promise((resolve) => {
+    releaseWeather = resolve
+  })
+  let requests = 0
+  await page.route('**/weather/today?**', async (route) => {
+    requests++
+    await pendingWeather
+    await route.fulfill({ json: success(weather) }).catch(() => {})
+  })
+
+  try {
+    await page.goto('./')
+    await expect.poll(() => requests).toBe(1)
+    await page.getByRole('button', { name: '온도친구 님' }).click()
+    await expect(page.getByRole('heading', { name: '나의 추천 프로필' })).toBeVisible()
+    await page.getByRole('button', { name: '추천으로 돌아가기' }).click()
+    await expect(page.locator('.weather-panel')).toHaveAttribute('aria-busy', 'true')
+  } finally {
+    releaseWeather()
+  }
+  await expect(page.locator('.current-temperature')).toHaveText('17°')
+  expect(requests).toBe(1)
 })
 
 test('관리자 운영 현황을 표시하고 새로고침 시 서버 권한을 다시 확인한다', async ({ page }) => {

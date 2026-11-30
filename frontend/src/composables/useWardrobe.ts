@@ -79,7 +79,8 @@ export function useWardrobe() {
   const outfitErrorCode = ref('')
   const storageNotice = ref('')
   const recentWeather = new Map<Period, RecentWeather>()
-  let weatherRequest: AbortController | null = null
+  let weatherRequest: { controller: AbortController; coordinates: string; period: Period } | null =
+    null
   let outfitRequest: AbortController | null = null
   let accountResolved = false
   let signedIn = false
@@ -99,16 +100,23 @@ export function useWardrobe() {
   }
 
   async function updateWeather(reuseRecent: boolean) {
-    weatherRequest?.abort()
+    const selected = location.value
+    const mode = period.value
+    const coordinates = selected ? `${selected.latitude},${selected.longitude}` : ''
+    if (
+      reuseRecent &&
+      weatherRequest?.period === mode &&
+      weatherRequest.coordinates === coordinates
+    ) {
+      return
+    }
+
+    weatherRequest?.controller.abort()
     weatherRequest = null
     weatherLoading.value = false
     weatherError.value = ''
     if (reuseRecent) weather.value = null
-
-    const selected = location.value
     if (!selected) return
-    const mode = period.value
-    const coordinates = `${selected.latitude},${selected.longitude}`
     const cached = recentWeather.get(mode)
     if (
       reuseRecent &&
@@ -122,11 +130,12 @@ export function useWardrobe() {
     if (cached?.coordinates === coordinates) recentWeather.delete(mode)
 
     const controller = new AbortController()
-    weatherRequest = controller
+    const request = { controller, coordinates, period: mode }
+    weatherRequest = request
     weatherLoading.value = true
     try {
       const result = await getWeather(selected, mode, controller.signal)
-      if (weatherRequest !== controller) return
+      if (weatherRequest !== request) return
       weather.value = result
       if (!result.is_stale) {
         recentWeather.set(mode, { coordinates, expiresAt: Date.now() + recentWeatherMs, result })
@@ -134,7 +143,7 @@ export function useWardrobe() {
     } catch (error) {
       if (!controller.signal.aborted) weatherError.value = errorMessage(error)
     } finally {
-      if (weatherRequest === controller) {
+      if (weatherRequest === request) {
         weatherRequest = null
         weatherLoading.value = false
       }
@@ -221,7 +230,7 @@ export function useWardrobe() {
       preferences.value.avoid_items.length > 0,
   )
   onBeforeUnmount(() => {
-    weatherRequest?.abort()
+    weatherRequest?.controller.abort()
     outfitRequest?.abort()
   })
   function adoptAccount(account: Account | null) {
