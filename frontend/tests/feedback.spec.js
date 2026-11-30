@@ -321,6 +321,35 @@ test('anonymous direct review hash requests no private records', async ({ page }
   expect(state.calls).toHaveLength(0)
 })
 
+test('review filter and buttons align on desktop and stack on narrow screens', async ({ page }) => {
+  await setup(page)
+  await page.goto('./#review')
+  const filter = page.getByRole('combobox', { name: '상태' })
+  const refresh = page.getByRole('button', { name: '목록 새로고침' })
+  const exportData = page.getByRole('button', { name: '내 승인 데이터 JSONL 내보내기' })
+  await expect(refresh).toBeEnabled()
+  const [statusBox, refreshBox, exportBox] = await Promise.all(
+    [filter, refresh, exportData].map((control) => control.boundingBox()),
+  )
+  expect(statusBox).not.toBeNull()
+  expect(refreshBox).not.toBeNull()
+  expect(exportBox).not.toBeNull()
+
+  if (page.viewportSize().width <= 520) {
+    expect(refreshBox.y).toBeGreaterThanOrEqual(statusBox.y + statusBox.height)
+    expect(exportBox.y).toBeGreaterThanOrEqual(refreshBox.y + refreshBox.height)
+    for (const box of [refreshBox, exportBox]) {
+      expect(box.x).toBeCloseTo(statusBox.x)
+      expect(box.width).toBeCloseTo(statusBox.width)
+    }
+  } else {
+    for (const box of [refreshBox, exportBox]) {
+      expect(box.y).toBeCloseTo(statusBox.y)
+      expect(box.height).toBeCloseTo(statusBox.height)
+    }
+  }
+})
+
 test('review saves draft separately then explicitly approves its current revision and exports JSONL', async ({
   page,
 }) => {

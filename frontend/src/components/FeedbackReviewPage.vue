@@ -239,16 +239,16 @@ onBeforeUnmount(() => {
       내 계정의 신고와 수정안만 확인해요. 초안 저장과 승인은 별개이며, 승인한 내 데이터만 내보낼 수
       있어요.
     </p>
-    <div class="feedback-actions">
-      <label
-        >상태
-        <select v-model="status" aria-label="상태" @change="offset = 0">
+    <div class="feedback-actions feedback-filters">
+      <div class="feedback-status">
+        <label for="feedback-status">상태</label>
+        <select id="feedback-status" v-model="status" @change="offset = 0">
           <option value="">전체</option>
           <option v-for="(label, value) in statuses" :key="value" :value="value">
             {{ label }}
           </option>
-        </select></label
-      >
+        </select>
+      </div>
       <button class="secondary-button" :disabled="busy || loading" @click="loadList">
         목록 새로고침
       </button>
