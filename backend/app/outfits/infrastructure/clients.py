@@ -154,7 +154,7 @@ class GeminiClient:
         config = types.GenerateContentConfig(
             system_instruction="\n\n".join(instructions) or None,
             max_output_tokens=self._max_output_tokens,
-            response_mime_type="application/json", response_json_schema=schema,
+            response_mime_type="application/json", response_json_schema=_gemini_response_schema(schema),
             automatic_continuation=False,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
@@ -188,6 +188,17 @@ class GeminiClient:
 
 
 # 오류와 응답 처리 보조 함수
+def _gemini_response_schema(schema: dict) -> dict:
+    """Gemini의 스키마 복잡도를 줄이고 정확한 추천 일수는 애플리케이션에서 검증한다."""
+    properties = schema.get("properties", {})
+    days = properties.get("days", {})
+    count = days.get("minItems")
+    if count is None or count <= 1 or count != days.get("maxItems"):
+        return schema
+    unbounded_days = {key: value for key, value in days.items() if key not in {"minItems", "maxItems"}}
+    return {**schema, "properties": {**properties, "days": unbounded_days}}
+
+
 def _api_unavailable_message(status: int) -> str:
     """우리 서버의 공통 503 응답과 Gemini가 반환한 원래 HTTP 상태를 구분한다."""
     reason = {

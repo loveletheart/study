@@ -78,7 +78,7 @@ class WeeklyBatchStore:
                 connection.execute("ALTER TABLE outfit_weekly_batch_targets ADD COLUMN personal_preferences TEXT")
 
     def claim(
-        self, now: datetime, *, retry_failed: bool = False,
+        self, now: datetime, *, retry_failed: bool = False, retry_limit: int | None = None,
         snapshot_personal: Callable[[Connection, CacheKey, float], str] | None = None,
     ) -> tuple[str, WeeklyBatchRun | None, list[WeeklyBatchTarget]]:
         run_date, timestamp = now.date().isoformat(), now.timestamp()
@@ -100,9 +100,11 @@ class WeeklyBatchStore:
                 if previous is None or previous["status"] != "partial_failure" or previous["lease_token"] is None:
                     return "no_failed_targets", None, []
                 reopened = connection.execute(
-                    "UPDATE outfit_weekly_batch_targets SET status='pending', retry_at=0 "
-                    "WHERE scope=? AND run_date=? AND status='failed'",
-                    (self._scope, run_date),
+                    "UPDATE outfit_weekly_batch_targets SET status='pending', retry_at=0 WHERE rowid IN ("
+                    "SELECT rowid FROM outfit_weekly_batch_targets "
+                    "WHERE scope=? AND run_date=? AND status='failed' "
+                    "ORDER BY requested_at DESC, kind, latitude, longitude LIMIT ?)",
+                    (self._scope, run_date, retry_limit if retry_limit is not None else -1),
                 ).rowcount
                 if not reopened:
                     return "no_failed_targets", None, []

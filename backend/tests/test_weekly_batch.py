@@ -280,6 +280,44 @@ class WeeklyBatchTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(tuple(row), ("completed", 3, "OUTFIT_LLM_TIMEOUT"))
 
+    def test_limited_manual_recovery_leaves_other_failures_for_the_next_run(self):
+        for latitude, minute in ((38, 30), (37, 31), (39, 32)):
+            self.at(0, minute)
+            with self.assertRaises(WeeklyOutfitNotReadyError):
+                self.cache.get_weekly(latitude, 127)
+
+        def unavailable_for_two_regions(latitude, longitude):
+            if latitude in (37, 38):
+                raise OutfitLlmTimeoutError()
+            return self.fixture.service.get_weekly(latitude, longitude)
+
+        self.service.get_weekly.side_effect = unavailable_for_two_regions
+        with self.assertLogs("app.outfits.infrastructure.cache", level="WARNING"):
+            for minute in (0, 5, 20):
+                self.at(1, minute)
+                result = self.cache.run_weekly_batch()
+        self.assertEqual(result["status"], "partial_failure")
+
+        self.service.get_weekly.side_effect = None
+        self.service.get_weekly.reset_mock()
+        personalized = Mock()
+        personalized.prepare_weekly.return_value = None
+        recovery = WeeklyOutfitBatch(self.make_cache(), personalized)
+        result = recovery.retry_failed(limit=1)
+        self.assertEqual((result["status"], result["generated"], result["failed"]), ("partial_failure", 1, 0))
+        self.service.get_weekly.assert_called_once_with(37, 127)
+        self.assertEqual(len(self.cache.get_weekly(37, 127).daily), 7)
+        with closing(connect_database(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT status, failures, last_error_code FROM outfit_weekly_batch_targets WHERE latitude=38"
+            ).fetchone()
+        self.assertEqual(tuple(row), ("failed", 3, "OUTFIT_LLM_TIMEOUT"))
+
+        self.service.get_weekly.reset_mock()
+        result = recovery.retry_failed(limit=1)
+        self.assertEqual((result["status"], result["generated"]), ("completed", 1))
+        self.service.get_weekly.assert_called_once_with(38, 127)
+
     def test_manual_recovery_reuses_personal_conditions_after_registration_ages_out(self):
         failed = OutfitPreferences(style=OutfitStyle.FORMAL)
         completed = OutfitPreferences(style=OutfitStyle.CASUAL)

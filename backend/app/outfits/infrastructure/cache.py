@@ -487,7 +487,8 @@ class CachedOutfitService:
             logger.warning("옷차림 사전 갱신 실패: kind=%s, cause=%s", key[1], type(exc).__name__)
 
     def run_weekly_batch(
-        self, stopped: Event | None = None, on_ready=None, force: bool = False, *, retry_failed: bool = False,
+        self, stopped: Event | None = None, on_ready=None, force: bool = False, *,
+        retry_failed: bool = False, retry_limit: int | None = None,
         snapshot_personal: Callable[[Connection, CacheKey, float], str] | None = None,
     ) -> dict:
         """예약 시간이 지난 뒤 당일 배치의 미완료 대상을 처리한다."""
@@ -496,7 +497,7 @@ class CachedOutfitService:
             return {"status": "not_due", "generated": 0, "failed": 0}
 
         status, run, targets = self._weekly_batch.claim(
-            now, retry_failed=retry_failed, snapshot_personal=snapshot_personal,
+            now, retry_failed=retry_failed, retry_limit=retry_limit, snapshot_personal=snapshot_personal,
         )
         if run is None:
             return {"status": status, "generated": 0, "failed": 0}
