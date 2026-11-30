@@ -44,6 +44,7 @@ const {
   loadDefaultLocation,
   selectPeriod,
   applyPreferences,
+  loadSelectedWeather,
   loadWeather,
   loadOutfit,
   adoptAccount,
@@ -51,6 +52,7 @@ const {
 const {
   account,
   ready: accountReady,
+  hasSavedSession,
   busy: accountBusy,
   error: accountError,
   sessionExpired,
@@ -123,13 +125,21 @@ watch(
   },
   { immediate: true },
 )
+const canLoadWeather = computed(() => accountReady.value || !hasSavedSession)
 watch(
-  [accountReady, view, account],
-  ([ready, currentView], _, onCleanup) => {
-    if (!ready || currentView !== 'home') return
+  [canLoadWeather, view, location],
+  ([ready, currentView, selected], _, onCleanup) => {
+    if (!ready || currentView !== 'home' || selected) return
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     void loadDefaultLocation(controller.signal)
+  },
+  { immediate: true },
+)
+watch(
+  [canLoadWeather, view, period, () => location.value?.latitude, () => location.value?.longitude],
+  ([ready, currentView]) => {
+    if (ready && currentView === 'home') void loadSelectedWeather()
   },
   { immediate: true },
 )
@@ -574,7 +584,7 @@ async function choosePreferences(value: Preferences) {
                     <AppIcon name="refresh" :size="16" />
                   </button>
                 </div>
-                <template v-if="weatherLoading"
+                <template v-if="weatherLoading && !weather"
                   ><div class="weather-skeleton">
                     <div class="skeleton sk-short" />
                     <div class="skeleton sk-temp" />

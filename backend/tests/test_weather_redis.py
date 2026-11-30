@@ -190,6 +190,7 @@ class RedisWeatherTests(unittest.TestCase):
                     forecasts = [get_today(37, 127, self.service).data for _ in range(3)]
                 self.assertFalse(forecasts[0].is_stale)
                 self.assertEqual([result.fetched_at for result in forecasts], [self.now] * 3)
+                self.redis.get.assert_called_once()
                 self.http.get.assert_called_once()
 
     def test_redis_outage_coalesces_concurrent_requests_for_the_same_coordinates(self):
@@ -252,7 +253,9 @@ class RedisWeatherTests(unittest.TestCase):
                     with self.assertRaises(WeatherProviderTimeoutError):
                         self.service.get_today(37, 127)
 
-    def test_redis_cache_takes_priority_again_after_recovery(self):
+    @patch("app.weather.infrastructure.redis_cache.monotonic")
+    def test_redis_cache_takes_priority_again_after_recovery(self, redis_clock):
+        redis_clock.side_effect = lambda: self.now.timestamp()
         with (
             patch.object(self.redis, "get", side_effect=RedisConnectionError()),
             self.assertLogs("app.weather.infrastructure.redis_cache", level="WARNING"),
@@ -340,8 +343,17 @@ class RedisWeatherTests(unittest.TestCase):
             self.assertIs(get_forecast_cache(), cache)
         from_url.assert_called_once()
         self.assertEqual(from_url.call_args.args, (settings.weather_redis_url,))
-        self.assertEqual(from_url.call_args.kwargs["socket_connect_timeout"], 1)
+        self.assertEqual(from_url.call_args.kwargs["socket_connect_timeout"], 0.25)
         self.assertEqual(from_url.call_args.kwargs["socket_timeout"], 1)
+
+        remote_settings = Settings("Test", Path("unused.db"), weather_redis_url="redis://redis.internal:6379/0")
+        get_forecast_cache.cache_clear()
+        with (
+            patch("app.weather.bootstrap.get_settings", return_value=remote_settings),
+            patch("redis.Redis.from_url", return_value=self.redis) as from_url,
+        ):
+            get_forecast_cache()
+        self.assertEqual(from_url.call_args.kwargs["socket_connect_timeout"], 1)
 
         connect = Mock(side_effect=RedisConnectionError())
         with self.assertRaises(RedisConnectionError):

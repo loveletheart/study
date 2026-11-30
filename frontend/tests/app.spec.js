@@ -113,6 +113,53 @@ test('첫 방문에는 서울특별시 중구의 날씨와 옷차림을 불러�
   expect(await page.evaluate(() => localStorage.getItem('ondo.settings.v1'))).toBeNull()
 })
 
+test('비로그인 첫 방문의 날씨는 로그인 확인을 기다리지 않는다', async ({ page }) => {
+  await mockApi(page)
+  let finishSession
+  const pendingSession = new Promise((resolve) => {
+    finishSession = resolve
+  })
+  await page.route('**/users/me', async (route) => {
+    await pendingSession
+    return route.fulfill({ status: 401, json: failure('AUTH_REQUIRED', '로그인이 필요합니다.') })
+  })
+  const requestedOutfits = []
+  page.on('request', (request) => {
+    if (request.url().includes('/outfits/regions/')) requestedOutfits.push(request.url())
+  })
+
+  try {
+    await page.goto('./')
+    await expect(page.locator('.current-temperature')).toHaveText('17°')
+    expect(requestedOutfits).toEqual([])
+  } finally {
+    finishSession()
+  }
+  await expect(page.getByRole('heading', { name: '베스트 옷차림' })).toBeVisible()
+  expect(requestedOutfits).toHaveLength(1)
+})
+
+test('외부 글꼴이 지연되어도 기온을 먼저 표시한다', async ({ page }) => {
+  await mockApi(page)
+  let releaseFont
+  const pendingFont = new Promise((resolve) => {
+    releaseFont = resolve
+  })
+  await page.route('https://fonts.googleapis.com/**', async (route) => {
+    await pendingFont
+    return route.fulfill({ contentType: 'text/css', body: '' })
+  })
+
+  try {
+    const fontRequested = page.waitForRequest('https://fonts.googleapis.com/**')
+    await page.goto('./', { waitUntil: 'commit' })
+    await fontRequested
+    await expect(page.locator('.current-temperature')).toHaveText('17°')
+  } finally {
+    releaseFont()
+  }
+})
+
 test('이전 예보와 실제 조회 시각을 표시하고 정상 갱신 후 안내를 숨긴다', async ({ page }) => {
   await mockApi(page)
   let stale = true
@@ -262,6 +309,49 @@ test('주간 미준비 응답은 장애 대신 준비 안내를 표시하고 날
   await expect(page.getByRole('button', { name: '준비 상태 다시 확인' })).toBeVisible()
   await expect(page.locator('.day-button')).toHaveCount(7)
   await expect(page.locator('.current-temperature')).toHaveText('19°')
+})
+
+test('기간을 오갈 때 최근 날씨를 재사용하고 수동 갱신은 새 응답을 표시한다', async ({ page }) => {
+  await seed(page)
+  await mockApi(page)
+  const noon = new Date(`${dayAt()}T12:00:00+09:00`)
+  await page.clock.setFixedTime(noon)
+  let todayRequests = 0
+  let releaseRefresh
+  const pendingRefresh = new Promise((resolve) => {
+    releaseRefresh = resolve
+  })
+  await page.route('**/weather/today?**', async (route) => {
+    const requestNumber = ++todayRequests
+    if (requestNumber === 2) await pendingRefresh
+    const current = { ...weather.current, temperature_c: 16 + requestNumber }
+    return route.fulfill({ json: success({ ...weather, current }) })
+  })
+
+  await page.goto('./')
+  const temperature = page.locator('.current-temperature')
+  await expect(temperature).toHaveText('17°')
+  await page.getByRole('button', { name: '일주일', exact: true }).click()
+  await expect(page.locator('.day-button')).toHaveCount(7)
+  await page.getByRole('button', { name: '오늘', exact: true }).click()
+  await expect(temperature).toHaveText('17°')
+  expect(todayRequests).toBe(1)
+
+  try {
+    await page.getByRole('button', { name: '날씨 다시 불러오기' }).click()
+    await expect.poll(() => todayRequests).toBe(2)
+    await expect(page.locator('.weather-panel')).toHaveAttribute('aria-busy', 'true')
+    await expect(temperature).toHaveText('17°')
+  } finally {
+    releaseRefresh()
+  }
+  await expect(temperature).toHaveText('18°')
+
+  await page.clock.setFixedTime(new Date(noon.getTime() + 61_000))
+  await page.getByRole('button', { name: '일주일', exact: true }).click()
+  await page.getByRole('button', { name: '오늘', exact: true }).click()
+  await expect(temperature).toHaveText('19°')
+  expect(todayRequests).toBe(3)
 })
 
 test('주간 날짜별 추천과 원피스·준비 의류를 표시한다', async ({ page }) => {
@@ -479,12 +569,19 @@ test('손상된 저장값이 있어도 기본 지역을 불러온다', async ({ 
   await expect(page.getByRole('button', { name: '서울특별시 중구', exact: true })).toBeVisible()
 })
 
-test('지역을 바꾸면 이전 지역의 늦은 응답이 현재 추천을 덮어쓰지 않는다', async ({ page }) => {
+test('지역을 바꾸면 이전 지역의 늦은 응답이 날씨와 추천을 덮어쓰지 않는다', async ({ page }) => {
   await seed(page)
   await mockApi(page)
   let release
   const delayed = new Promise((resolve) => {
     release = resolve
+  })
+  await page.route('**/weather/today?**', async (route) => {
+    const latitude = new URL(route.request().url()).searchParams.get('latitude')
+    const old = latitude === String(location.latitude)
+    if (old) await delayed
+    const current = { ...weather.current, temperature_c: old ? 17 : 21 }
+    await route.fulfill({ json: success({ ...weather, current }) }).catch(() => {})
   })
   await page.route('**/outfits/regions/**', async (route) => {
     const old = route.request().url().includes(String(location.id))
@@ -506,7 +603,10 @@ test('지역을 바꾸면 이전 지역의 늦은 응답이 현재 추천을 덮
   await page.getByRole('searchbox', { name: '지역명' }).fill('부산')
   await page.getByRole('button', { name: /부산 부산광역시/ }).click()
   await expect(page.getByText('부산의 셔츠', { exact: true })).toBeVisible()
+  await expect(page.locator('.current-temperature')).toHaveText('21°')
   release()
+  await expect(page.locator('.weather-location')).toContainText('부산')
+  await expect(page.locator('.current-temperature')).toHaveText('21°')
   await expect(page.locator('.recommendation-region')).toContainText('부산광역시 중구')
   await expect(page.getByText('부드러운 코튼 셔츠', { exact: true })).not.toBeVisible()
 })
