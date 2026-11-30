@@ -8,11 +8,21 @@ from app.outfits.bootstrap import get_weekly_outfit_batch
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--limit", type=int, help="이번 실행에서 다시 처리할 최대 실패 대상 수")
+    args = parser.parse_args()
+    if args.limit is not None and not 1 <= args.limit <= 2**63 - 1:
+        parser.error("--limit must be a positive SQLite integer")
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-    result = get_weekly_outfit_batch().retry_failed()
+    result = get_weekly_outfit_batch().retry_failed(limit=args.limit)
     print(json.dumps(result, ensure_ascii=False))
-    return 0 if result["status"] in {"completed", "already_run", "no_failed_targets"} else 1
+    status = result["status"]
+    if status in {"completed", "already_run", "no_failed_targets"}:
+        return 0
+    if args.limit is not None and status == "partial_failure" and result["failed"] == 0:
+        return 0
+    return 1
 
 
 if __name__ == "__main__":

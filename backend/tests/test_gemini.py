@@ -23,6 +23,7 @@ from app.outfits.application.exceptions import (
 )
 from app.outfits.infrastructure.clients import MAX_RESPONSE_BYTES, GeminiClient
 from app.outfits.infrastructure.recommenders import GeminiOutfitRecommender
+from app.outfits.infrastructure.schemas import GeneratedResponse
 from tests.test_outfits import generated_content, weather
 
 
@@ -77,6 +78,24 @@ class GeminiClientTests(unittest.TestCase):
         self.assertTrue(config.automatic_function_calling.disable)
         self.generate.assert_called_once()
         self.factory.return_value.__exit__.assert_called_once()
+
+    def test_weekly_schema_keeps_day_limits_in_prompt_without_expanding_sdk_grammar(self):
+        schema = GeneratedResponse.model_json_schema()
+        days = schema["properties"]["days"]
+        days.update(minItems=7, maxItems=7)
+        prompt = json.dumps({"output_schema": schema})
+        self.client.chat("gemini-flash-latest", [{"role": "user", "content": prompt}], schema)
+
+        request = self.generate.call_args.kwargs
+        sent_schema = request["config"].response_json_schema
+        self.assertEqual(
+            sent_schema["properties"]["days"],
+            {"type": "array", "items": days["items"], "title": days["title"]},
+        )
+        self.assertEqual(sent_schema["$defs"], schema["$defs"])
+        sent_prompt = json.loads(request["contents"][0].parts[0].text)
+        self.assertEqual(sent_prompt["output_schema"]["properties"]["days"]["minItems"], 7)
+        self.assertEqual((days["minItems"], days["maxItems"]), (7, 7))
 
     def test_sdk_service_errors_are_public_codes_without_private_details(self):
         """SDK의 인증, 할당량, 서비스 및 원격 시간 초과 오류를 공통 코드로 변환한다."""
@@ -265,6 +284,10 @@ class GeminiRecommenderTests(unittest.TestCase):
         self.assertEqual(tuple(item.weather for item in result.recommendations), days)
         self.assertFalse(result.engine.fallback_used)
         client.chat.assert_called_once()
+
+        client.chat.return_value = generated_content([day.date.isoformat() for day in days[:-1]])
+        with self.assertRaises(OutfitCloudResponseError):
+            GeminiOutfitRecommender(client, "gemini-flash-latest").recommend(days)
 
     def test_invalid_json_dates_and_identical_looks_use_cloud_error_code(self):
         """잘못된 JSON, 날짜와 동일한 추천을 클라우드 응답 오류로 처리한다."""
