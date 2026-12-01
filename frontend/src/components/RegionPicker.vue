@@ -55,21 +55,30 @@ async function search(more = false) {
   }
 }
 
-watch(query, () => {
-  revision++
-  current?.abort()
-  clearTimeout(debounce)
-  locations.value = []
-  total.value = 0
-  hasMore.value = false
-  loading.value = false
-  searched.value = false
-  error.value = ''
-  if (query.value.trim().length >= 2)
-    debounce = setTimeout(() => {
-      void search()
-    }, 350)
-})
+function searchSuggestedCity(city: string) {
+  query.value = city
+  void search()
+}
+
+watch(
+  query,
+  () => {
+    revision++
+    current?.abort()
+    clearTimeout(debounce)
+    locations.value = []
+    total.value = 0
+    hasMore.value = false
+    loading.value = false
+    searched.value = false
+    error.value = ''
+    if (query.value.trim().length >= 2)
+      debounce = setTimeout(() => {
+        void search()
+      }, 350)
+  },
+  { flush: 'sync' }, // 추천 버튼의 즉시 검색 전에 이전 요청과 대기 타이머를 정리한다.
+)
 onMounted(async () => {
   dialog.value?.showModal()
   await nextTick()
@@ -154,7 +163,7 @@ onBeforeUnmount(() => {
           v-for="city in ['서울', '부산', '제주']"
           :key="city"
           class="suggestion"
-          @click="query = city"
+          @click="searchSuggestedCity(city)"
         >
           {{ city }}<AppIcon name="arrow" :size="14" />
         </button>
