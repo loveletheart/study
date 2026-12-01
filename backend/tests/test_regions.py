@@ -116,6 +116,29 @@ class RegionTests(unittest.TestCase):
         self.assertEqual([tuple(row) for row in rows], [("region:99001:today", 37, 127)])
         self.personal_llm.chat.assert_called_once()
 
+    def test_cache_hit_at_capacity_skips_ranking_and_refreshes_eviction_order(self):
+        cache = CachedOutfitService(
+            self.database_path, "test", self.factory, clock=lambda: self.fixture.now, max_entries=2,
+        )
+        first = cache.get_region_today(1001, 37, 127)
+        cache.get_region_today(1002, 38, 127)
+        self.fixture.now += timedelta(seconds=1)
+        statements = []
+
+        def traced_connection(path):
+            connection = connect_database(path)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        with patch("app.outfits.infrastructure.cache.connect_database", side_effect=traced_connection):
+            self.assertEqual(cache.get_region_today(1001, 37, 127), first)
+
+        self.assertFalse(any("ranked_cache" in statement for statement in statements))
+        cache.get_region_today(1003, 39, 127)
+        with closing(connect_database(self.database_path)) as connection:
+            kept = {row["kind"] for row in connection.execute("SELECT kind FROM outfit_result_cache")}
+        self.assertEqual(kept, {"region:1001:today", "region:1003:today"})
+
     def test_personal_cache_rejects_mismatched_result_kind_before_registration_or_inference(self):
         """오늘·주간 기본 결과를 잘못 전달하면 저장이나 모델 호출 전에 거부한다."""
         today = self.service.get_today(1001, OutfitPreferences()).result
