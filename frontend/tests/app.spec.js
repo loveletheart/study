@@ -100,6 +100,12 @@ test('바탕색과 긴소매 원피스·코트를 반영하고 카드별 무늬�
 
 test('첫 방문에는 서울특별시 중구의 날씨와 옷차림을 불러온다', async ({ page }) => {
   await mockApi(page)
+  const searchRequests = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/weather/locations')
+      searchRequests.push(request.url())
+  })
+  const requestedDefault = page.waitForRequest('**/weather/default-location')
   const requestedWeather = page.waitForRequest('**/weather/today?**')
   const requestedOutfit = page.waitForRequest(`**/outfits/regions/${defaultDistrict.id}/today?**`)
   await page.goto('./')
@@ -110,6 +116,8 @@ test('첫 방문에는 서울특별시 중구의 날씨와 옷차림을 불러�
   await expect(page.locator('.toolbar-caption')).toHaveText('기본 지역 · 서울특별시 중구')
   await expect(page.getByRole('heading', { name: '베스트 옷차림' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '워스트 옷차림' })).toBeVisible()
+  await requestedDefault
+  expect(searchRequests).toEqual([])
   expect(await page.evaluate(() => localStorage.getItem('ondo.settings.v1'))).toBeNull()
 })
 
@@ -179,8 +187,8 @@ test('이전 예보와 실제 조회 시각을 표시하고 정상 갱신 후 �
 
 test('기본 지역 조회에 실패해도 지역을 직접 선택할 수 있다', async ({ page }) => {
   await mockApi(page)
-  await page.route('**/weather/locations?**', (route) =>
-    route.fulfill({ status: 503, json: failure('WEATHER_UNAVAILABLE', '지역 검색 오류') }),
+  await page.route('**/weather/default-location', (route) =>
+    route.fulfill({ status: 503, json: failure('WEATHER_UNAVAILABLE', '기본 지역 조회 오류') }),
   )
   const requests = []
   page.on('request', (req) => {
@@ -191,9 +199,11 @@ test('기본 지역 조회에 실패해도 지역을 직접 선택할 수 있다
   await expect(page.getByRole('heading', { name: /날씨를 알면/ })).toBeVisible()
   await page.getByRole('button', { name: '우리 동네 찾아보기' }).click()
   await expect(page.getByRole('searchbox', { name: '지역명' })).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).not.toBeVisible()
   expect(requests).toEqual([])
+  await page.getByRole('searchbox', { name: '지역명' }).fill('서울')
+  await page.getByRole('button', { name: /서울 서울특별시/ }).click()
+  await expect(page.getByRole('dialog')).not.toBeVisible()
+  await expect(page.locator('.current-temperature')).toHaveText('17°')
 })
 
 test('지역 검색·선택으로 실제 계약의 날씨와 추천을 함께 표시한다', async ({ page }) => {

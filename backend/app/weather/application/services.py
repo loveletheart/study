@@ -1,20 +1,33 @@
+# 표준 라이브러리
+from collections.abc import Callable
+
 # 프로젝트 모듈
 from app.weather.application.dto import ForecastResult, LocationSearchResult, TodayWeatherResult
 from app.weather.application.exceptions import InvalidWeatherQueryError, WeatherProviderDataError
 from app.weather.application.ports import ForecastCache, LocationCatalog, WeatherProvider, LocationSearch
-from app.weather.domain.models import Coordinates, KST, WeatherForecast
+from app.weather.domain.models import Coordinates, KST, Location, WeatherForecast
 
 
 class WeatherService:
     def __init__(
         self, provider: WeatherProvider, locations: LocationCatalog | None = None,
         search: LocationSearch | None = None, *, forecast_cache: ForecastCache | None = None,
+        default_location: Callable[[], Location] | None = None,
     ) -> None:
         """날씨 제공사 주입"""
         self._provider = provider
         self._locations = locations
         self._search = search
         self._forecast_cache = forecast_cache
+        self._default_location = default_location
+
+    def get_default_location(self) -> Location:
+        """기본 지역을 조회하고 추천 API에서 쓸 식별자를 등록한다."""
+        if self._default_location is None or self._locations is None:
+            raise WeatherProviderDataError()
+        location = self._default_location()
+        self._locations.save((location,))
+        return location
 
     def search_locations(self, query: str, limit: int = 5, offset: int = 0) -> LocationSearchResult:
         """검색 조건 검증 후 지역 조회"""

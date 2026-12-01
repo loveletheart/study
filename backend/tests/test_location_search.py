@@ -1,16 +1,25 @@
 """부분 일치 검색, 복합 조건, 페이지 경계와 국내 자료 재색인을 임시 DB로 검증한다."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.common.database import connect_database
 from app.weather.application.exceptions import InvalidWeatherQueryError
 from app.weather.application.services import WeatherService
 from app.weather.domain.models import Location
-from app.weather.infrastructure.location_catalog import SQLiteLocationCatalog, SQLiteLocationSearch
+from app.weather.infrastructure.location_catalog import (
+    SQLiteLocationCatalog, SQLiteLocationSearch, get_bundled_default_location,
+)
+from app.weather.bootstrap import get_weather_service
+from app.weather.presentation.router import router
 
 
 def record(identifier, name, search_text, priority=3, admin1="서울특별시", admin2=None):
@@ -82,6 +91,34 @@ class LocationSearchTests(unittest.TestCase):
         self.assertEqual(result.offset, 1)
         self.assertEqual(catalog.get(result.locations[0].id), result.locations[0])
         provider.search_locations.assert_not_called()
+
+    def test_default_location_api_registers_the_existing_district_without_building_search_index(self):
+        provider = Mock()
+        catalog = SQLiteLocationCatalog(self.path)
+        search = SQLiteLocationSearch(self.path)
+        service = WeatherService(provider, catalog, search, default_location=get_bundled_default_location)
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_weather_service] = lambda: service
+
+        with TestClient(app) as client:
+            response = client.get("/weather/default-location")
+        self.assertEqual(response.status_code, 200)
+        saved = catalog.get(response.json()["data"]["id"])
+        self.assertEqual(response.json()["data"], asdict(saved))
+        self.assertEqual((saved.admin1, saved.name), ("서울특별시", "중구"))
+        self.assertEqual(provider.mock_calls, [])
+        with closing(connect_database(self.path)) as connection:
+            search_table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='weather_location_search'",
+            ).fetchone()
+        self.assertIsNone(search_table)
+
+        existing = next(
+            location for location in search.search("서울특별시 중구", 20, 0).locations
+            if location.admin1 == "서울특별시" and location.name == "중구"
+        )
+        self.assertEqual(saved, existing)
 
     def test_revision_rebuild_keeps_saved_locations(self):
         catalog = SQLiteLocationCatalog(self.path)

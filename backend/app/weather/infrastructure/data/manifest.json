@@ -6,5 +6,16 @@
   "records": 68091,
   "license": "CC BY 4.0",
   "attribution": "GeoNames · https://www.geonames.org/",
-  "format_version": 1
+  "format_version": 1,
+  "default_location": {
+    "id": 1845068,
+    "name": "중구",
+    "latitude": 37.55986,
+    "longitude": 126.99398,
+    "country_code": "KR",
+    "country": "대한민국",
+    "admin1": "서울특별시",
+    "admin2": "중구",
+    "timezone": "Asia/Seoul"
+  }
 }

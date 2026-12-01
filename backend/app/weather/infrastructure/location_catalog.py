@@ -70,6 +70,13 @@ def _like_literal(value: str) -> str:
 
 
 @lru_cache(maxsize=1)
+def get_bundled_default_location() -> Location:
+    """전체 검색 색인 초기화 없이 자료의 기본 지역 한 건을 읽는다."""
+    path = Path(__file__).with_name("data") / "manifest.json"
+    return LOCATION_ADAPTER.validate_python(json.loads(path.read_text(encoding="utf-8"))["default_location"])
+
+
+@lru_cache(maxsize=1)
 def _bundled_regions(digest: str) -> tuple[dict, ...]:
     path = Path(__file__).with_name("data") / "kr_locations.json.gz"
     data = path.read_bytes()

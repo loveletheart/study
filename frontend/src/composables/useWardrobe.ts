@@ -1,11 +1,10 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { ApiError, errorMessage, getOutfit, getWeather, searchLocations } from '../api'
+import { ApiError, errorMessage, getDefaultLocation, getOutfit, getWeather } from '../api'
 import type { Account, Location, OutfitResult, Period, Preferences, WeatherResult } from '../types'
 import { defaultPreferences, avoidOptions, kstDate } from '../utils'
 
 const defaults = defaultPreferences()
 const storageKey = 'ondo.settings.v1'
-const defaultRegionQuery = '서울특별시 중구'
 const recentWeatherMs = 60_000
 
 interface RecentWeather {
@@ -194,16 +193,10 @@ export function useWardrobe() {
   async function loadDefaultLocation(signal: AbortSignal) {
     if (location.value) return
     try {
-      // 검색 결과의 지역 ID가 서버에 등록된 뒤 추천을 요청한다.
-      const result = await searchLocations(defaultRegionQuery, signal)
+      const district = await getDefaultLocation(signal)
       if (signal.aborted || selectedLocation.value) return
-      const district = result.locations.find(
-        (candidate) => candidate.admin1 === '서울특별시' && candidate.name === '중구',
-      )
-      if (district) {
-        defaultLocation.value = district
-        reloadOutfit()
-      }
+      defaultLocation.value = district
+      reloadOutfit()
     } catch {
       // 기본 지역 조회에 실패하면 첫 화면에서 사용자가 직접 지역을 검색할 수 있다.
     }
