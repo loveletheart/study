@@ -75,11 +75,16 @@ def main():
     if len(data) > 20_000_000:
         raise ValueError("다운로드 크기 제한 초과")
     records = build(data)
+    # 첫 화면에 사용하는 GeoNames 서울 중구 ID를 검색 색인과 같은 원본에서 가져온다.
+    default_location = next((record["location"] for record in records if record["location"]["id"] == 1845068), None)
+    if default_location is None:
+        raise ValueError("기본 지역인 서울 중구가 국내 지역 자료에 없습니다.")
     encoded = json.dumps(records, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     compressed = gzip.compress(encoded, mtime=0)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "kr_locations.json.gz").write_bytes(compressed)
     manifest = {"source_url": SOURCE_URL, "source_sha256": hashlib.sha256(data).hexdigest(), "bundle_sha256": hashlib.sha256(compressed).hexdigest(), "generated_at": datetime.now(timezone.utc).isoformat(), "records": len(records), "license": "CC BY 4.0", "attribution": "GeoNames · https://www.geonames.org/", "format_version": 1}
+    manifest["default_location"] = default_location
     (OUTPUT / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"records": len(records), "bytes": len(compressed), "output": str(OUTPUT)}, ensure_ascii=False))
 

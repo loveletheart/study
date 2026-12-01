@@ -29,6 +29,7 @@ Router가 Service를 호출하면 Service는 WeatherProvider 인터페이스를 
 
 | API | 입력 | 결과 |
 | --- | --- | --- |
+| `GET /api/v1/weather/default-location` | 없음 | 첫 화면 기본 지역인 서울 중구의 위도·경도·지역 식별자 |
 | `GET /api/v1/weather/locations` | `query=서울`, `limit=5` | 국내 검색 후보와 위도·경도·지역 식별자 |
 | `GET /api/v1/weather/today` | `latitude=37.5665`, `longitude=126.978` | 현재 날씨, 오늘 예보, 오늘 24시간 예보, 한글 요약 |
 | `GET /api/v1/weather/weekly` | 같은 위도·경도 | 오늘부터 연속된 7일 예보 |

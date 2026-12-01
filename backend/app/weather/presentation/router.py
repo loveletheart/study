@@ -10,7 +10,9 @@ from app.common.errors.openapi import error_responses
 from app.common.responses import ApiResponse
 from app.weather.application.services import WeatherService
 from app.weather.bootstrap import get_weather_service
-from app.weather.presentation.schemas import LocationsResponse, TodayWeatherResponse, WeeklyWeatherResponse
+from app.weather.presentation.schemas import (
+    LocationResponse, LocationsResponse, TodayWeatherResponse, WeeklyWeatherResponse,
+)
 
 
 # 라우터 설정
@@ -33,6 +35,16 @@ Longitude = Annotated[float, Query(ge=-180, le=180, allow_inf_nan=False, descrip
 
 
 # 날씨 조회 API
+@router.get(
+    "/default-location", response_model=ApiResponse[LocationResponse],
+    summary="첫 화면 기본 지역 조회", operation_id="get_default_weather_location",
+    description="저장된 지역이 없을 때 표시할 서울 중구의 GeoNames 식별자와 예보 좌표를 반환합니다.",
+)
+def get_default_location(service: WeatherServiceDependency) -> ApiResponse[LocationResponse]:
+    """검색 색인을 사용하지 않고 첫 화면의 기본 지역을 제공한다."""
+    return ApiResponse(data=LocationResponse.model_validate(service.get_default_location()))
+
+
 @router.get(
     "/locations", response_model=ApiResponse[LocationsResponse],
     summary="국내 지역 검색", operation_id="search_weather_locations",

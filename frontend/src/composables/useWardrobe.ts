@@ -1,17 +1,23 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { ApiError, errorMessage, getOutfit, getWeather, searchLocations } from '../api'
+import { ApiError, errorMessage, getDefaultLocation, getOutfit, getWeather } from '../api'
 import type { Account, Location, OutfitResult, Period, Preferences, WeatherResult } from '../types'
 import { defaultPreferences, avoidOptions, kstDate } from '../utils'
 
 const defaults = defaultPreferences()
 const storageKey = 'ondo.settings.v1'
-const defaultRegionQuery = '서울특별시 중구'
 const recentWeatherMs = 60_000
+const recentOutfitMs = 60_000
 
 interface RecentWeather {
   coordinates: string
   expiresAt: number
   result: WeatherResult
+}
+
+interface RecentOutfit {
+  day: string
+  expiresAt: number
+  result: OutfitResult
 }
 
 function restore(): { location: Location | null; preferences: Preferences } {
@@ -79,6 +85,7 @@ export function useWardrobe() {
   const outfitErrorCode = ref('')
   const storageNotice = ref('')
   const recentWeather = new Map<Period, RecentWeather>()
+  const recentOutfits = new Map<Period, RecentOutfit>()
   let weatherRequest: { controller: AbortController; coordinates: string; period: Period } | null =
     null
   let outfitRequest: AbortController | null = null
@@ -153,37 +160,55 @@ export function useWardrobe() {
   const loadSelectedWeather = () => updateWeather(true)
   const loadWeather = () => updateWeather(false)
 
-  async function loadOutfit() {
+  async function updateOutfit(reuseRecent: boolean) {
     if (!accountResolved) return
     outfitRequest?.abort()
+    outfitRequest = null
+    outfitLoading.value = false
+    outfitError.value = ''
+    outfitErrorCode.value = ''
     const selected = location.value
     if (!selected) return
+
+    const mode = period.value
+    const day = kstDate()
+    const cached = recentOutfits.get(mode)
+    if (reuseRecent && cached?.day === day && cached.expiresAt > Date.now()) {
+      outfit.value = cached.result
+      return
+    }
+    recentOutfits.delete(mode)
+
     const controller = new AbortController()
     outfitRequest = controller
     outfitLoading.value = true
-    outfitError.value = ''
-    outfitErrorCode.value = ''
     try {
-      const result = await getOutfit(selected, period.value, preferences.value, controller.signal)
-      if (outfitRequest === controller) outfit.value = result
+      const result = await getOutfit(selected, mode, preferences.value, controller.signal)
+      if (outfitRequest !== controller) return
+      outfit.value = result
+      const forecastDay = mode === 'today' ? result.recommendation?.date : result.forecast_start_date
+      if (forecastDay === day && day === kstDate()) {
+        recentOutfits.set(mode, { day, expiresAt: Date.now() + recentOutfitMs, result })
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         outfitError.value = errorMessage(error)
         outfitErrorCode.value = error instanceof ApiError ? error.code : ''
       }
     } finally {
-      if (outfitRequest === controller) outfitLoading.value = false
+      if (outfitRequest === controller) {
+        outfitRequest = null
+        outfitLoading.value = false
+      }
     }
   }
 
-  function reloadOutfit() {
-    outfitRequest?.abort()
-    outfitRequest = null
+  const loadOutfit = () => updateOutfit(false)
+
+  function reloadOutfit(reuseRecent = false) {
+    if (!reuseRecent) recentOutfits.clear()
     outfit.value = null
-    outfitError.value = ''
-    outfitErrorCode.value = ''
-    outfitLoading.value = false
-    void loadOutfit()
+    void updateOutfit(reuseRecent)
   }
 
   function selectLocation(value: Location) {
@@ -194,16 +219,10 @@ export function useWardrobe() {
   async function loadDefaultLocation(signal: AbortSignal) {
     if (location.value) return
     try {
-      // 검색 결과의 지역 ID가 서버에 등록된 뒤 추천을 요청한다.
-      const result = await searchLocations(defaultRegionQuery, signal)
+      const district = await getDefaultLocation(signal)
       if (signal.aborted || selectedLocation.value) return
-      const district = result.locations.find(
-        (candidate) => candidate.admin1 === '서울특별시' && candidate.name === '중구',
-      )
-      if (district) {
-        defaultLocation.value = district
-        reloadOutfit()
-      }
+      defaultLocation.value = district
+      reloadOutfit()
     } catch {
       // 기본 지역 조회에 실패하면 첫 화면에서 사용자가 직접 지역을 검색할 수 있다.
     }
@@ -211,15 +230,14 @@ export function useWardrobe() {
   function selectPeriod(value: Period) {
     if (period.value !== value) {
       period.value = value
-      reloadOutfit()
+      reloadOutfit(true)
     }
   }
   function applyPreferences(value: Preferences) {
     if (JSON.stringify(value) === JSON.stringify(preferences.value)) return
     preferences.value = { ...value }
     save()
-    outfit.value = null
-    void loadOutfit()
+    reloadOutfit()
   }
   const isPersonalized = computed(
     () =>

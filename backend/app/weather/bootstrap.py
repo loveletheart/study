@@ -10,7 +10,9 @@ from app.weather.infrastructure.cache import TTLCache
 from app.weather.infrastructure.forecast_cache import MemoryForecastCache
 from app.weather.infrastructure.http_client import JsonHttpClient
 from app.weather.infrastructure.open_meteo import OpenMeteoProvider
-from app.weather.infrastructure.location_catalog import SQLiteLocationCatalog, SQLiteLocationSearch
+from app.weather.infrastructure.location_catalog import (
+    SQLiteLocationCatalog, SQLiteLocationSearch, get_bundled_default_location,
+)
 from app.weather.infrastructure.sigungu_resolver import VWorldSigunguResolver
 
 
@@ -66,6 +68,7 @@ def get_weather_service() -> WeatherService:
         get_location_catalog(),
         get_location_search(),
         forecast_cache=get_forecast_cache(),
+        default_location=get_bundled_default_location,
     )
 
 

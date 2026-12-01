@@ -100,6 +100,12 @@ test('바탕색과 긴소매 원피스·코트를 반영하고 카드별 무늬�
 
 test('첫 방문에는 서울특별시 중구의 날씨와 옷차림을 불러온다', async ({ page }) => {
   await mockApi(page)
+  const searchRequests = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/weather/locations')
+      searchRequests.push(request.url())
+  })
+  const requestedDefault = page.waitForRequest('**/weather/default-location')
   const requestedWeather = page.waitForRequest('**/weather/today?**')
   const requestedOutfit = page.waitForRequest(`**/outfits/regions/${defaultDistrict.id}/today?**`)
   await page.goto('./')
@@ -110,6 +116,8 @@ test('첫 방문에는 서울특별시 중구의 날씨와 옷차림을 불러�
   await expect(page.locator('.toolbar-caption')).toHaveText('기본 지역 · 서울특별시 중구')
   await expect(page.getByRole('heading', { name: '베스트 옷차림' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '워스트 옷차림' })).toBeVisible()
+  await requestedDefault
+  expect(searchRequests).toEqual([])
   expect(await page.evaluate(() => localStorage.getItem('ondo.settings.v1'))).toBeNull()
 })
 
@@ -179,8 +187,8 @@ test('이전 예보와 실제 조회 시각을 표시하고 정상 갱신 후 �
 
 test('기본 지역 조회에 실패해도 지역을 직접 선택할 수 있다', async ({ page }) => {
   await mockApi(page)
-  await page.route('**/weather/locations?**', (route) =>
-    route.fulfill({ status: 503, json: failure('WEATHER_UNAVAILABLE', '지역 검색 오류') }),
+  await page.route('**/weather/default-location', (route) =>
+    route.fulfill({ status: 503, json: failure('WEATHER_UNAVAILABLE', '기본 지역 조회 오류') }),
   )
   const requests = []
   page.on('request', (req) => {
@@ -191,9 +199,11 @@ test('기본 지역 조회에 실패해도 지역을 직접 선택할 수 있다
   await expect(page.getByRole('heading', { name: /날씨를 알면/ })).toBeVisible()
   await page.getByRole('button', { name: '우리 동네 찾아보기' }).click()
   await expect(page.getByRole('searchbox', { name: '지역명' })).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).not.toBeVisible()
   expect(requests).toEqual([])
+  await page.getByRole('searchbox', { name: '지역명' }).fill('서울')
+  await page.getByRole('button', { name: /서울 서울특별시/ }).click()
+  await expect(page.getByRole('dialog')).not.toBeVisible()
+  await expect(page.locator('.current-temperature')).toHaveText('17°')
 })
 
 test('지역 검색·선택으로 실제 계약의 날씨와 추천을 함께 표시한다', async ({ page }) => {
@@ -306,9 +316,61 @@ test('주간 미준비 응답은 장애 대신 준비 안내를 표시하고 날
   await expect(
     page.getByRole('heading', { name: '일주일의 옷장을 준비하고 있어요.' }),
   ).toBeVisible()
-  await expect(page.getByRole('button', { name: '준비 상태 다시 확인' })).toBeVisible()
+  const retry = page.getByRole('button', { name: '준비 상태 다시 확인' })
+  await expect(retry).toBeVisible()
   await expect(page.locator('.day-button')).toHaveCount(7)
   await expect(page.locator('.current-temperature')).toHaveText('19°')
+
+  await page.route('**/outfits/regions/**/weekly?**', (route) =>
+    route.fulfill({ json: success(weeklyOutfit) }),
+  )
+  const retried = page.waitForRequest('**/outfits/regions/**/weekly?**')
+  await retry.click()
+  await retried
+  await expect(page.getByRole('heading', { name: '베스트 옷차림' })).toBeVisible()
+})
+
+test('같은 지역과 취향으로 기간을 오가면 오늘과 일주일 추천을 한 번씩 조회한다', async ({
+  page,
+}) => {
+  await seed(page)
+  await mockApi(page)
+  await page.clock.setFixedTime(new Date(`${dayAt()}T12:00:00+09:00`))
+  const calls = []
+  await page.route('**/outfits/regions/**', (route) => {
+    const kind = new URL(route.request().url()).pathname.split('/').pop()
+    calls.push(kind)
+    return route.fulfill({ json: success(kind === 'today' ? outfit : weeklyOutfit) })
+  })
+  await page.goto('./')
+  const best = page.getByRole('heading', { name: '베스트 옷차림' })
+  await expect(best).toBeVisible()
+
+  for (const label of ['일주일', '오늘', '일주일', '오늘']) {
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await expect(best).toBeVisible()
+  }
+  expect(calls).toEqual(['today', 'weekly'])
+
+  await page.clock.setFixedTime(new Date(`${dayAt()}T12:01:01+09:00`))
+  await page.getByRole('button', { name: '일주일', exact: true }).click()
+  await expect(best).toBeVisible()
+  expect(calls).toEqual(['today', 'weekly', 'weekly'])
+})
+
+test('한국 날짜가 바뀌면 60초 이내에도 이전 추천을 다시 조회한다', async ({ page }) => {
+  await seed(page)
+  await mockApi(page)
+  await page.clock.setFixedTime(new Date(`${dayAt()}T23:59:50+09:00`))
+  await page.goto('./')
+  await expect(page.getByRole('heading', { name: '베스트 옷차림' })).toBeVisible()
+  const weekly = page.waitForResponse('**/outfits/regions/**/weekly?**')
+  await page.getByRole('button', { name: '일주일', exact: true }).click()
+  await weekly
+  await page.clock.setFixedTime(new Date(`${dayAt(1)}T00:00:10+09:00`))
+  const newDay = page.waitForRequest('**/outfits/regions/**/today?**')
+  await page.getByRole('button', { name: '오늘', exact: true }).click()
+  await newDay
 })
 
 test('기간을 오갈 때 최근 날씨를 재사용하고 수동 갱신은 새 응답을 표시한다', async ({ page }) => {
@@ -629,8 +691,12 @@ test('화면 넘침과 브라우저 오류 없이 데스크톱·모바일에서 
   await expect(page.getByText('부드러운 코튼 셔츠', { exact: true })).toBeVisible()
   const cards = page.locator('.outfit-comparison article')
   await expect(cards).toHaveCount(2)
-  const best = await cards.nth(0).boundingBox()
-  const worst = await cards.nth(1).boundingBox()
+  const [best, worst] = await cards.evaluateAll((elements) =>
+    elements.map((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return { x, y, width, height }
+    }),
+  )
   if (testInfo.project.name === 'desktop') {
     expect(worst.x).toBeGreaterThan(best.x + best.width)
     expect(worst.y).toBe(best.y)

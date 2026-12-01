@@ -229,7 +229,11 @@ class CachedOutfitService:
             return self._generate(key)
 
     def _prune_cache(self, connection: Connection, key: CacheKey) -> None:
-        """현재 요청과 재개 가능한 당일 배치의 주간 행을 용량 정리에서 보호한다."""
+        """용량을 초과하면 현재 요청과 재개 가능한 주간 배치 대상은 보호한다."""
+        entry_count = connection.execute("SELECT COUNT(*) FROM outfit_result_cache").fetchone()[0]
+        if entry_count <= self._max_entries:
+            return
+
         run_date = self._clock().astimezone(KST).date().isoformat()
         connection.execute(
             """

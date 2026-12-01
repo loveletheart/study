@@ -75,6 +75,9 @@ async function request<T>(
   }
 }
 
+export const getDefaultLocation = (signal: AbortSignal) =>
+  request<Location>('/weather/default-location', signal, 20_000)
+
 export const searchLocations = (query: string, signal: AbortSignal, offset = 0) =>
   request<{ locations: Location[]; attribution: string; total: number; has_more: boolean }>(
     `/weather/locations?${new URLSearchParams({ query, limit: '20', offset: String(offset) })}`,

@@ -1,6 +1,39 @@
 import { test, expect } from '@playwright/test'
 import { mockApi, success, failure, location, seed } from './fixtures.js'
 
+test('추천 지역은 즉시 한 번 조회하고 직접 입력에는 기존 대기 시간을 적용한다', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await seed(page)
+  await page.clock.install()
+  const calls = []
+  await page.route('**/weather/locations?**', (route) => {
+    const query = new URL(route.request().url()).searchParams.get('query')
+    calls.push(query)
+    return route.fulfill({ json: success({ locations: [{ ...location, name: query }] }) })
+  })
+
+  await page.goto('./')
+  await page.getByRole('button', { name: '서울', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const input = dialog.getByRole('searchbox', { name: '지역명' })
+  await page.clock.pauseAt(new Date(Date.now() + 1_000))
+  await dialog.getByRole('button', { name: '부산', exact: true }).dispatchEvent('click')
+  await expect(dialog.locator('.region-result')).toContainText('부산')
+  await expect(input).toHaveValue('부산')
+
+  await page.clock.runFor(350)
+  expect(calls).toEqual(['부산'])
+
+  await input.fill('강남')
+  await page.clock.runFor(349)
+  expect(calls).toEqual(['부산'])
+  await page.clock.runFor(1)
+  await expect(dialog.locator('.region-result')).toContainText('강남')
+  expect(calls).toEqual(['부산', '강남'])
+})
+
 test('포함 검색의 전체 건수와 다음 페이지를 표시하고 기존 결과를 유지한다', async ({ page }) => {
   await mockApi(page)
   await seed(page)

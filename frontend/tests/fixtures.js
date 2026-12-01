@@ -196,6 +196,8 @@ export async function mockApi(
     const path = url.pathname
     if (path === '/api/v1/users/me')
       return route.fulfill({ status: 401, json: failure('AUTH_REQUIRED', '로그인이 필요합니다.') })
+    if (path.endsWith('/weather/default-location'))
+      return route.fulfill({ json: success(defaultDistrict) })
     if (path.endsWith('/weather/locations')) {
       const query = url.searchParams.get('query')
       const locations =
