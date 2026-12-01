@@ -6,11 +6,18 @@ import { defaultPreferences, avoidOptions, kstDate } from '../utils'
 const defaults = defaultPreferences()
 const storageKey = 'ondo.settings.v1'
 const recentWeatherMs = 60_000
+const recentOutfitMs = 60_000
 
 interface RecentWeather {
   coordinates: string
   expiresAt: number
   result: WeatherResult
+}
+
+interface RecentOutfit {
+  day: string
+  expiresAt: number
+  result: OutfitResult
 }
 
 function restore(): { location: Location | null; preferences: Preferences } {
@@ -78,6 +85,7 @@ export function useWardrobe() {
   const outfitErrorCode = ref('')
   const storageNotice = ref('')
   const recentWeather = new Map<Period, RecentWeather>()
+  const recentOutfits = new Map<Period, RecentOutfit>()
   let weatherRequest: { controller: AbortController; coordinates: string; period: Period } | null =
     null
   let outfitRequest: AbortController | null = null
@@ -152,37 +160,55 @@ export function useWardrobe() {
   const loadSelectedWeather = () => updateWeather(true)
   const loadWeather = () => updateWeather(false)
 
-  async function loadOutfit() {
+  async function updateOutfit(reuseRecent: boolean) {
     if (!accountResolved) return
     outfitRequest?.abort()
+    outfitRequest = null
+    outfitLoading.value = false
+    outfitError.value = ''
+    outfitErrorCode.value = ''
     const selected = location.value
     if (!selected) return
+
+    const mode = period.value
+    const day = kstDate()
+    const cached = recentOutfits.get(mode)
+    if (reuseRecent && cached?.day === day && cached.expiresAt > Date.now()) {
+      outfit.value = cached.result
+      return
+    }
+    recentOutfits.delete(mode)
+
     const controller = new AbortController()
     outfitRequest = controller
     outfitLoading.value = true
-    outfitError.value = ''
-    outfitErrorCode.value = ''
     try {
-      const result = await getOutfit(selected, period.value, preferences.value, controller.signal)
-      if (outfitRequest === controller) outfit.value = result
+      const result = await getOutfit(selected, mode, preferences.value, controller.signal)
+      if (outfitRequest !== controller) return
+      outfit.value = result
+      const forecastDay = mode === 'today' ? result.recommendation?.date : result.forecast_start_date
+      if (forecastDay === day && day === kstDate()) {
+        recentOutfits.set(mode, { day, expiresAt: Date.now() + recentOutfitMs, result })
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         outfitError.value = errorMessage(error)
         outfitErrorCode.value = error instanceof ApiError ? error.code : ''
       }
     } finally {
-      if (outfitRequest === controller) outfitLoading.value = false
+      if (outfitRequest === controller) {
+        outfitRequest = null
+        outfitLoading.value = false
+      }
     }
   }
 
-  function reloadOutfit() {
-    outfitRequest?.abort()
-    outfitRequest = null
+  const loadOutfit = () => updateOutfit(false)
+
+  function reloadOutfit(reuseRecent = false) {
+    if (!reuseRecent) recentOutfits.clear()
     outfit.value = null
-    outfitError.value = ''
-    outfitErrorCode.value = ''
-    outfitLoading.value = false
-    void loadOutfit()
+    void updateOutfit(reuseRecent)
   }
 
   function selectLocation(value: Location) {
@@ -204,15 +230,14 @@ export function useWardrobe() {
   function selectPeriod(value: Period) {
     if (period.value !== value) {
       period.value = value
-      reloadOutfit()
+      reloadOutfit(true)
     }
   }
   function applyPreferences(value: Preferences) {
     if (JSON.stringify(value) === JSON.stringify(preferences.value)) return
     preferences.value = { ...value }
     save()
-    outfit.value = null
-    void loadOutfit()
+    reloadOutfit()
   }
   const isPersonalized = computed(
     () =>

@@ -8,6 +8,7 @@ import {
   busan,
   seed,
   weather,
+  weeklyOutfit,
 } from './fixtures.js'
 
 const password = 'test-password-123'
@@ -399,6 +400,27 @@ test('로그인한 프로필을 복원하고 로그아웃하면 계정 데이터
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('ondo.settings.v1')))
   expect(stored.location.id).toBe(busan.id)
   expect(stored.preferences.style).toBe('default')
+})
+
+test('로그아웃하면 같은 지역과 취향의 이전 계정 추천도 다시 조회한다', async ({ page }) => {
+  await seed(page)
+  await mockAccount(page, { signedIn: true, profileReady: true })
+  await page.clock.setFixedTime(new Date(`${weeklyOutfit.forecast_start_date}T12:00:00+09:00`))
+  await page.route('**/outfits/regions/**/weekly?**', (route) =>
+    route.fulfill({ json: success(weeklyOutfit) }),
+  )
+  await page.goto('./')
+  await expect(page.getByRole('button', { name: '온도친구 님' })).toBeVisible()
+  const signedIn = page.waitForResponse('**/outfits/regions/**/weekly?**')
+  await page.getByRole('button', { name: '일주일', exact: true }).click()
+  await signedIn
+  await expect(page.getByRole('heading', { name: '베스트 옷차림' })).toBeVisible()
+  await page.getByRole('button', { name: '오늘', exact: true }).click()
+  await page.getByRole('button', { name: '로그아웃', exact: true }).click()
+  await expect(page.getByRole('button', { name: '로그인 · 회원가입' })).toBeVisible()
+  const signedOut = page.waitForRequest('**/outfits/regions/**/weekly?**')
+  await page.getByRole('button', { name: '일주일', exact: true }).click()
+  await signedOut
 })
 
 test('잘못된 로그인은 오류를 표시하고 재입력할 수 있다', async ({ page }) => {
