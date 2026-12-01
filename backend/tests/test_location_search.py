@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -70,6 +70,36 @@ class LocationSearchTests(unittest.TestCase):
         self.assertEqual(beyond.total, 4)
         self.assertFalse(beyond.has_more)
 
+    def test_next_page_reuses_total_for_the_normalized_query(self):
+        first = self.index.search("서울", 1, 0)
+        statements = []
+
+        def traced_connection(path):
+            connection = connect_database(path)
+            connection.set_trace_callback(statements.append)
+            return connection
+
+        with patch("app.weather.infrastructure.location_catalog.connect_database", side_effect=traced_connection):
+            second = self.index.search(" %서울% ", 2, 1)
+
+        self.assertEqual(second.total, first.total)
+        self.assertEqual(len(second.locations), 2)
+        self.assertNotIn(first.locations[0], second.locations)
+        self.assertTrue(second.has_more)
+        self.assertFalse(any("COUNT(*) FROM weather_location_search" in statement for statement in statements))
+
+    def test_missing_search_index_version_counts_the_current_rows(self):
+        self.assertEqual(self.index.search("서울", 2, 0).total, 4)
+        with closing(connect_database(self.path)) as connection, connection:
+            connection.execute("DELETE FROM weather_location_search_version WHERE id=1")
+            connection.execute("DELETE FROM weather_location_search WHERE id=4")
+
+        result = self.index.search("서울", 2, 2)
+
+        self.assertEqual(result.total, 3)
+        self.assertEqual(len(result.locations), 1)
+        self.assertFalse(result.has_more)
+
     def test_gwangju_names_are_disambiguated_by_administrative_context(self):
         self.assertEqual({row.id for row in self.index.search("광주", 50, 0).locations}, {5, 6})
         self.assertEqual([row.id for row in self.index.search("경기 광주", 50, 0).locations], [6])
@@ -127,6 +157,10 @@ class LocationSearchTests(unittest.TestCase):
         self.assertEqual(self.index.search("서울", 50, 0).total, 4)
         rebuilt = SQLiteLocationSearch(self.path, (self.records[0],), "v2")
         self.assertEqual(rebuilt.search("서울", 50, 0).total, 1)
+        original_reader = self.index.search("서울", 2, 2)
+        self.assertEqual(original_reader.total, 1)
+        self.assertEqual(original_reader.locations, ())
+        self.assertFalse(original_reader.has_more)
         self.assertEqual(catalog.get(999), saved)
 
     def test_concurrent_initialization_returns_one_consistent_index(self):
