@@ -20,6 +20,7 @@ from app.weather.application.exceptions import InvalidWeatherQueryError
 from app.weather.application.dto import LocationSearchResult
 from app.weather.domain.models import Coordinates
 from app.weather.domain.models import Location
+from app.weather.infrastructure.cache import TTLCache
 
 
 # JSON 변환·검증
@@ -93,6 +94,7 @@ class SQLiteLocationSearch:
         self._revision = revision
         self._lock = Lock()
         self._ready = False
+        self._search_totals = TTLCache(ttl_seconds=300)
 
     def _ensure(self) -> None:
         if self._ready:
@@ -130,7 +132,22 @@ class SQLiteLocationSearch:
         where = " AND ".join("search_text LIKE ? ESCAPE '\\'" for _ in tokens)
         parameters = [f"%{_like_literal(token)}%" for token in tokens]
         with closing(connect_database(self._path)) as connection, connection:
-            total = connection.execute(f"SELECT COUNT(*) FROM weather_location_search WHERE {where}", parameters).fetchone()[0]
+            # 색인이 바뀌어도 버전과 결과를 같은 읽기 트랜잭션에서 확인한다.
+            connection.execute("BEGIN")
+            version = connection.execute(
+                "SELECT revision FROM weather_location_search_version WHERE id=1",
+            ).fetchone()
+
+            def count_matches() -> int:
+                cursor = connection.execute(
+                    f"SELECT COUNT(*) FROM weather_location_search WHERE {where}", parameters,
+                )
+                return next(cursor)[0]
+
+            if version is None:
+                total = count_matches()
+            else:
+                total = self._search_totals.get_or_load((version["revision"], query), count_matches)
             rows = connection.execute(
                 f"SELECT payload FROM weather_location_search WHERE {where} ORDER BY priority, CASE WHEN name_search=? THEN 0 WHEN name_search LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END, population DESC, name_search, id LIMIT ? OFFSET ?",
                 (*parameters, query, _like_literal(query) + "%", limit, offset),
