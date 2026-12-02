@@ -58,17 +58,26 @@ def _local_timeout(settings: Settings, *, weekly: bool = False) -> float:
     return min(timeout, fallback_timeout if fallback_timeout is not None else default_timeout)
 
 
-def _local_recommender(
-    settings: Settings, timeout_seconds: float, preferences: OutfitPreferences | None = None,
-) -> OutfitRecommender:
-    """공통·개인 추천의 로컬 클라이언트를 같은 설정으로 구성한다."""
-    client = OllamaClient(
-        settings.llm_base_url, timeout_seconds, settings.llm_context_size,
+def build_ollama_client(settings: Settings, *, timeout_seconds: float | None = None) -> OllamaClient:
+    return OllamaClient(
+        settings.llm_base_url,
+        timeout_seconds if timeout_seconds is not None else _local_timeout(settings),
+        settings.llm_context_size,
         today_context_size=settings.llm_today_context_size,
         thinking=settings.llm_thinking,
         weekly_timeout_seconds=_local_timeout(settings, weekly=True),
         **_sampling_options(settings),
     )
+
+
+def build_gemini_client(settings: Settings) -> GeminiClient:
+    return GeminiClient(settings.gemini_api_key, settings.gemini_timeout_seconds, settings.gemini_max_output_tokens)
+
+
+def _local_recommender(
+    settings: Settings, timeout_seconds: float, preferences: OutfitPreferences | None = None,
+) -> OutfitRecommender:
+    client = build_ollama_client(settings, timeout_seconds=timeout_seconds)
     recorded = RecordingChatClient(client, feedback_store_for_path(settings.database_path), "ollama")
     if preferences is None:
         return OllamaOutfitRecommender(
@@ -83,7 +92,7 @@ def _local_recommender(
 
 def _cloud_recommender(settings: Settings, preferences: OutfitPreferences | None = None) -> OutfitRecommender:
     """클라우드 전환 시에만 Gemini 설정을 확인하고 추천 구현을 생성한다."""
-    client = GeminiClient(settings.gemini_api_key, settings.gemini_timeout_seconds, settings.gemini_max_output_tokens)
+    client = build_gemini_client(settings)
     recorded = RecordingChatClient(client, feedback_store_for_path(settings.database_path), "gemini")
     if preferences is None:
         return GeminiOutfitRecommender(recorded, settings.gemini_model)

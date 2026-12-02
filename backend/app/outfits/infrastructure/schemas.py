@@ -45,6 +45,19 @@ class GeneratedDay(GeneratedModel):
     avoid_reasons: list[ExplanationText] = Field(min_length=1, max_length=2, description="worst가 부적절한 이유. reasons에 섞지 않음")
     precautions: list[ExplanationText] = Field(max_length=2, description="실행 가능한 날씨 주의사항만 작성하거나 빈 목록")
 
+    def has_distinct_looks(self) -> bool:
+        return (
+            self.best.model_dump(exclude={"accessories"}) != self.worst.model_dump(exclude={"accessories"})
+            or set(self.best.accessories) != set(self.worst.accessories)
+        )
+
 
 class GeneratedResponse(GeneratedModel):
     days: list[GeneratedDay] = Field(min_length=1, max_length=7)
+
+
+def generated_response_schema(dates: tuple[Date, ...]) -> dict:
+    schema = GeneratedResponse.model_json_schema()
+    schema["properties"]["days"].update(minItems=len(dates), maxItems=len(dates))
+    schema["$defs"]["GeneratedDay"]["properties"]["date"]["enum"] = [day.isoformat() for day in dates]
+    return schema
