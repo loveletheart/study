@@ -28,7 +28,7 @@ from app.outfits.domain.models import (
 )
 from app.outfits.domain.clothing_style import avoided_clothes, conflicting_clothes
 from app.outfits.domain.rules import temperature_reference
-from app.outfits.infrastructure.schemas import GeneratedLook, GeneratedResponse
+from app.outfits.infrastructure.schemas import GeneratedLook, GeneratedResponse, generated_response_schema
 from app.outfits.infrastructure.prompts import (
     PROMPT_VERSION,
     build_messages,
@@ -89,11 +89,7 @@ class StructuredOutfitRecommender:
                     raise ValueError('요청한 날짜와 순서를 지켜 주세요.')
                 errors = []
                 for result, weather in zip(generated.days, days):
-                    best, worst = result.best, result.worst
-                    if (
-                        best.model_dump(exclude={"accessories"}) == worst.model_dump(exclude={"accessories"})
-                        and set(best.accessories) == set(worst.accessories)
-                    ):
+                    if not result.has_distinct_looks():
                         errors.append("베스트와 워스트는 서로 다른 옷차림으로 작성해 주세요.")
                     quality = check_day(result.model_dump(mode='json'), asdict(weather), preferences)
                     errors.extend(issue['message'] for issue in quality['errors'])
@@ -115,10 +111,7 @@ class StructuredOutfitRecommender:
         """날씨를 한 번에 전달하고 생성 결과의 날짜·내용 검증"""
         if not 1 <= len(days) <= 7:
             raise self._response_error()
-        schema = GeneratedResponse.model_json_schema()
-        schema["properties"]["days"].update(minItems=len(days), maxItems=len(days))
-        schema["$defs"]["GeneratedDay"]["properties"]["date"]["enum"] = [day.date.isoformat() for day in days]
-        generated = self._generate(days, schema)
+        generated = self._generate(days, generated_response_schema(tuple(day.date for day in days)))
 
         recommendations = []
 
